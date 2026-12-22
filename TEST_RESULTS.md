@@ -140,6 +140,9 @@ exit 0 after 49 s
 
 ## Found and fixed during the run
 
+- On a normal Linux disk the broker could not open the certificate folder. The first run, on a
+  Windows drive in WSL2, hid this. GitHub found it. The certificate files are Docker secrets now,
+  and lines 5 to 7, 9 and 13 were repeated on a Linux disk.
 - `make restore` picked up the variable `NAME`, which WSL sets by itself, and left the services stopped. It uses `FROM` now, and always starts them again.
 - A mistake in the Caddyfile kept Caddy from starting.
 - Each restart made a backup and could push out good old ones. Now only when one is due.

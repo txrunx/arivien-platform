@@ -38,9 +38,8 @@ services:
     networks: [arivien-edge, arivien-core]
     volumes:
       - ./configs/mosquitto:/etc/arivien:ro
-      - ./certs:/certs:ro
       - mqtt-data:/mosquitto/data
-    secrets: [mosquitto_users, mqtt_operator]
+    secrets: [mosquitto_users, mqtt_operator, tls_crt, tls_key]
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -u operator -P \"$$(cat /run/secrets/mqtt_operator)\" -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null"]
       interval: 10s
@@ -223,10 +222,9 @@ services:
       - "${EDGE_BIND:-127.0.0.1}:8444:8444"   # Frigate
     volumes:
       - ./configs/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./certs:/certs:ro
       - caddy-data:/data
       - { type: tmpfs, target: /config }
-    secrets: [caddy_users]
+    secrets: [caddy_users, tls_crt, tls_key]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
       interval: 15s
@@ -281,3 +279,5 @@ secrets:                                 # made by scripts/init-secrets.sh
   mqtt_mock_camera: { file: ./secrets/mock-camera }
   grafana_admin: { file: ./secrets/grafana_admin }
   caddy_users: { file: ./secrets/caddy_users }
+  tls_crt: { file: ./certs/server.crt }
+  tls_key: { file: ./certs/server.key }
