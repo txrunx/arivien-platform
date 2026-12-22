@@ -23,7 +23,7 @@ fn main() {
     telemetry::log(SERVICE, "info", "starting", json!({"semantics": semantics.version()}));
     telemetry::serve_metrics();
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
-    let bus = Bus::connect(SERVICE, TOPIC_FRIGATE);
+    let bus = Bus::connect(SERVICE, &[TOPIC_FRIGATE]);
 
     let publish = |e: &NormalizedEvent| {
         let started = now();

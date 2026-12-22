@@ -1,14 +1,16 @@
 # Arivien Platform: cloud setup
 
-**Design for a later version.** In v0.1 no service sends anything to a cloud, and there is
-no cloud to set up. What exists today is the classification gate, in
-`crates/event-store/src/cloud_gate.rs`, with tests. This document says what must be built.
+**Design for a later version.** There is no Arivien cloud to set up yet. What exists today is
+the classification gate, in `crates/event-store/src/cloud_gate.rs`, with tests. The only
+service that sends anything out is `arivien-notifier`, for phone messages, and only after
+somebody connected a phone. It uses this gate. This document says what must be built.
 
 ## 5.1 Principles
 
 1. Off by default. Each customer switches it on in writing.
 2. Metadata only: no video, pictures, names, camera names or free text.
-3. One way out: `arivien-gateway`. No other container is on that network.
+3. One way out for the cloud: `arivien-gateway`. Only it and `arivien-notifier` are on that
+   network.
 4. The cloud cannot start anything on site. It can propose a configuration, and the site
    accepts it. High-risk changes need a person.
 5. The site works fully without it.

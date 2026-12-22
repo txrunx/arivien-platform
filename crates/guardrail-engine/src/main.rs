@@ -14,7 +14,7 @@ fn main() {
     let dir = env("SEMANTICS_DIR", "/semantics");
     telemetry::log(SERVICE, "info", "starting", json!({}));
     telemetry::serve_metrics();
-    let bus = Bus::connect(SERVICE, TOPIC_NORMALIZED);
+    let bus = Bus::connect(SERVICE, &[TOPIC_NORMALIZED]);
     loop {
         let Some(message) = bus.next(Duration::from_secs(60)) else { continue };
         let started = now();

@@ -12,12 +12,22 @@ topic write arivien/events/guarded
 
 user arivien-harness
 topic read arivien/events/guarded
-topic write arivien/alerts/#
+topic write arivien/alerts/pending
+topic write arivien/alerts/notify
+
+user arivien-console
+topic read arivien/status/phone
+topic write arivien/alerts/reminder
+
+user arivien-notifier
+topic read arivien/alerts/#
+topic write arivien/status/phone
 
 # People and dashboards. Not the normalized topic: it carries raw camera messages.
 user operator
 topic read arivien/events/guarded
 topic read arivien/alerts/#
+topic read arivien/status/#
 topic read $SYS/broker/uptime
 
 # Tests only. Remove this user on a customer site.

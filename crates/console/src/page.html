@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1719">
+<title>Arivien</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23122326'/><path d='M7 24 16 7l9 17' fill='none' stroke='%238fe3d2' stroke-width='3'/><circle cx='16' cy='20' r='3' fill='%238fe3d2'/></svg>">
+<style>
+:root{color-scheme:dark;--bg:#0b1719;--panel:#122326;--line:#24393d;--ink:#eef5f4;--soft:#9db4b4;--mint:#8fe3d2;--amber:#f2b45c;--red:#ff9d8f}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+header,main{max-width:720px;margin:auto;padding:0 16px}
+header{display:flex;align-items:center;gap:12px;padding-top:20px}
+header svg{width:36px;flex:none}
+h1{font-size:19px;font-weight:650;letter-spacing:.01em}
+#who{margin-left:auto;color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+nav{display:flex;gap:4px;margin:20px 0 16px;border-bottom:1px solid var(--line);overflow-x:auto}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-height:44px}
+nav button{padding:8px 12px;color:var(--soft);border-bottom:2px solid transparent;white-space:nowrap}
+nav [aria-selected=true]{color:var(--ink);border-color:var(--mint)}
+#count{background:var(--amber);color:#1d1403;border-radius:10px;padding:1px 8px;font-size:13px;font-weight:650;margin-left:6px}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:15px}
+.note.bad{border-color:var(--red)}
+article{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:12px}
+h2{font-size:19px;line-height:1.3;font-weight:650}
+.when{color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:14px 0;font-size:15px}
+dt{color:var(--soft)}dd{overflow-wrap:anywhere}
+input{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid #3b565b;border-radius:8px;padding:10px 12px;margin:4px 0 12px}
+label{font-size:14px;color:var(--soft)}
+.do{display:flex;flex-wrap:wrap;gap:8px}
+.do button{flex:1 1 150px;border-radius:8px;padding:10px 14px;font-weight:600;border:1px solid #3b565b}
+.do .yes{background:var(--mint);color:#06211c;border-color:var(--mint)}
+.do button:disabled{opacity:.5;cursor:wait}
+a{color:var(--mint)}
+.answer{border-top:1px solid var(--line);padding-top:12px;font-size:15px;overflow-wrap:anywhere}
+.empty{text-align:center;color:var(--soft);padding:56px 16px}
+.empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:4px}
+</style>
+<header>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#122326"/><path d="M7 24 16 7l9 17" fill="none" stroke="#8fe3d2" stroke-width="3"/><circle cx="16" cy="20" r="3" fill="#8fe3d2"/></svg>
+  <h1>Arivien</h1><span id="who"></span>
+</header>
+<main>
+  <nav role="tablist">
+    <button role="tab" data-list="waiting">Needs you<span id="count" hidden></span></button>
+    <button role="tab" data-list="decided">Answered</button>
+    <button role="tab" data-list="information">Information</button>
+  </nav>
+  <p class="note bad" id="error" role="alert" hidden></p>
+  <p class="note" id="phone" hidden></p>
+  <div id="list" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),list=$('list');
+let tab='waiting',shown='',moved=0;
+// A new alert pushes the others down. A click just after that was meant for another alert.
+new ResizeObserver(()=>moved=Date.now()).observe(document.querySelector('main'));
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const plain=s=>s?String(s).replaceAll('_',' '):'';
+const upper=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const clock=t=>new Date(t*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function ago(t){const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'}
+function stay(s){return s<90?Math.round(s)+' seconds':Math.round(s/60)+' minutes'}
+const reasons={high_risk_event:'This kind of event always needs a person.',policy_unavailable:'The rules for tools could not be read.',summary_without_source:'The assistant did not name its source.',budget_exhausted:'The assistant reached its limit and stopped.',agent_failed:'The assistant did not work.',denied_tool:'The assistant asked for a forbidden tool.'};
+function card({title,alert:a,answer}){
+  const c=el('article'),facts=el('dl'),fact=(k,v)=>{if(v)facts.append(el('dt',k),el('dd',v))};
+  c.append(el('h2',title),el('p',clock(a.started_at||a.created_at)+', '+ago(a.created_at),'when'),facts);
+  fact('Where',[upper(plain(a.zone)),'camera '+plain(a.camera)].filter(Boolean).join(', '));
+  fact('Seen',upper(plain(a.label)||'object')+(a.duration_s!=null?' for '+stay(a.duration_s)+' when the alert was sent':''));
+  const before=(a.observations||[]).find(o=>o.tool==='zone_history');
+  if(before?.result?.Ok)fact('Before',before.result.Ok.count?(before.result.Ok.count===1?'Once':before.result.Ok.count+' times')+' here in the 24 hours before':'Not in the 24 hours before');
+  fact('Why you',(a.escalation_reasons||[]).map(r=>reasons[r.split(':')[0]]||r).join(' '));
+  const video=el('a','Open Frigate');video.href='https://'+location.hostname+':8444/';video.target='_blank';video.rel='noopener';
+  facts.append(el('dt','Video'),el('dd'));facts.lastChild.append(video);
+  fact('To approve',(a.actions_awaiting_approval||[]).map(plain).join(', '));
+  if(a.requires_human_approval&&!answer)c.append(form(a,title));
+  if(answer){
+    const p=el('div',null,'answer');
+    p.append(el('b',answer.verdict==='approved'?'Real':'False alarm'),' '+answer.person+', '+clock(answer.decided_at));
+    if(answer.note)p.append(el('div',answer.note));
+    c.append(p);
+  }
+  return c;
+}
+function form(a,title){
+  const f=el('div'),label=el('label','Note, if you like'),note=el('input'),row=el('div',null,'do');
+  note.maxLength=500;note.dataset.id=a.alert_id;label.append(note);
+  for(const [text,verdict,cls] of [['It is real','approved','yes'],['False alarm','rejected','']]){
+    const b=el('button',text,cls);b.setAttribute('aria-label',text+': '+title);
+    b.onclick=async()=>{
+      if(Date.now()-moved<800)return;
+      row.querySelectorAll('button').forEach(x=>x.disabled=true);
+      try{
+        const r=await fetch('/api/decide',{method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify({alert_id:a.alert_id,verdict,note:note.value})});
+        const gone=r.ok||r.status===409||r.status===404;
+        problem(r.ok?'':'Your answer was not saved. '+(await r.json()).error);
+        if(gone)f.closest('article').remove();else row.querySelectorAll('button').forEach(x=>x.disabled=false);
+      }catch{problem('Your answer was not saved: no connection to Arivien.');row.querySelectorAll('button').forEach(x=>x.disabled=false)}
+      shown='';load();
+    };
+    row.append(b);
+  }
+  f.append(label,row);return f;
+}
+function problem(t){$('error').textContent=t;$('error').hidden=!t}
+const nothing={waiting:['Nothing needs you','New alerts appear here by themselves.'],decided:['No answers yet','Alerts that you answer are kept here.'],information:['Nothing to report','Events that need no answer appear here.']};
+async function load(){
+  const asked=tab;let d;
+  try{
+    const r=await fetch('/api/'+asked);d=await r.json();
+    if(!r.ok)throw Error(d.error);
+    if($('error').dataset.net){delete $('error').dataset.net;problem('')}
+  }catch(e){$('error').dataset.net=1;return problem('No connection to Arivien. This list may be old.')}
+  if(asked!==tab)return;
+  $('who').textContent=d.person;$('count').hidden=!d.waiting;$('count').textContent=d.waiting;
+  document.title=(d.waiting?'('+d.waiting+') ':'')+'Arivien';
+  const s=d.phone?.state;$('phone').hidden=!s||s==='ok';$('phone').classList.toggle('bad',s==='failing');
+  $('phone').textContent=s==='off'?'No phone is connected, so alerts appear only on this screen.':'Phone messages do not arrive: '+(d.phone?.error||'')+'. Arivien keeps trying.';
+  // Do not redraw while somebody types a note.
+  const now=JSON.stringify(d.alerts)+Math.floor(Date.now()/60000);
+  if(now===shown||[...list.querySelectorAll('input')].some(i=>i.value||i===document.activeElement))return;
+  shown=now;moved=Date.now();
+  list.replaceChildren(...d.alerts.map(card));
+  if(!d.alerts.length){const e=el('div',null,'empty');e.append(el('b',nothing[tab][0]),nothing[tab][1]);list.append(e)}
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  tab=b.dataset.list;shown='';list.replaceChildren(el('p','Loading','empty'));
+  document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));load();
+});
+document.querySelector('nav button').setAttribute('aria-selected',true);
+load();setInterval(load,5000);
+</script>
+</html>

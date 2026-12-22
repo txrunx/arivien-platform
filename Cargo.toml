@@ -1,14 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["crates/event-store", "crates/frigate-normalizer", "crates/guardrail-engine", "crates/harness"]
+members = ["crates/event-store", "crates/frigate-normalizer", "crates/guardrail-engine", "crates/harness", "crates/console", "crates/notifier"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "LicenseRef-Proprietary"
 publish = false
 
 [workspace.dependencies]
+hmac = "0.12"
+sha2 = "0.10"
+tiny_http = "0.12"
+ureq = "2"
 event-store = { path = "crates/event-store" }
 frigate-normalizer = { path = "crates/frigate-normalizer" }
 guardrail-engine = { path = "crates/guardrail-engine" }

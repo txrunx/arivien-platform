@@ -1,0 +1,21 @@
+[package]
+name = "console"
+description = "Approval screen: a person answers the alerts that wait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "arivien-console"
+path = "src/main.rs"
+
+[dependencies]
+event-store.workspace = true
+hmac.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tiny_http.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

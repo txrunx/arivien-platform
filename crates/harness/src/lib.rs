@@ -43,7 +43,7 @@ pub trait Planner {
     fn next(&mut self, seen: &GuardedEvent, observations: &[Observation], deadline: Instant) -> Result<Planned, String>;
 }
 
-/// v0.1 stand-in: looks up the history of the zone, then writes a fixed sentence.
+/// v0.2 stand-in: looks up the history of the zone, then writes a fixed sentence.
 pub struct MockPlanner;
 
 impl Planner for MockPlanner {
@@ -80,6 +80,9 @@ pub struct Alert {
     pub event_type: String,
     pub camera: String,
     pub zone: Option<String>,
+    pub label: String,
+    pub started_at: f64,
+    pub duration_s: f64,
     pub severity: &'static str,
     pub summary: String,
     pub requires_human_approval: bool,
@@ -191,6 +194,9 @@ pub fn run(
         event_type: e.event_type.name(),
         camera: e.camera.clone(),
         zone: e.zone.clone(),
+        label: e.label.clone(),
+        started_at: e.started_at,
+        duration_s: e.duration_s,
         severity: if reasons.is_empty() { "normal" } else { "high" },
         summary: summary.unwrap_or_else(|| format!("No summary: the agent did not finish. Please look at event {}.", e.event_id)),
         requires_human_approval: !reasons.is_empty() || !waiting.is_empty(),

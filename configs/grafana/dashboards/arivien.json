@@ -26,7 +26,7 @@
     {
      "refId": "A",
      "expr": "sum(up{job=\"arivien\"})",
-     "legendFormat": "of 3"
+     "legendFormat": "of 5"
     }
    ],
    "fieldConfig": {

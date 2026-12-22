@@ -13,7 +13,7 @@ pub struct Bus {
 }
 
 impl Bus {
-    pub fn connect(service: &'static str, topic: &'static str) -> Self {
+    pub fn connect(service: &'static str, topics: &'static [&'static str]) -> Self {
         let port = env("MQTT_PORT", "1883").parse().expect("MQTT_PORT must be a port number");
         let mut options = MqttOptions::new(service, env("MQTT_HOST", "mosquitto"), port);
         options.set_keep_alive(Duration::from_secs(10)).set_clean_session(false).set_manual_acks(true).set_max_packet_size(4 << 20, 4 << 20);
@@ -33,8 +33,10 @@ impl Bus {
                         let _ = std::fs::write(&alive, "");
                         match packet {
                             Packet::ConnAck(_) => {
-                                telemetry::log(service, "info", "connected", json!({ "topic": topic }));
-                                let _ = subscriber.try_subscribe(topic, QoS::AtLeastOnce);
+                                telemetry::log(service, "info", "connected", json!({ "topics": topics }));
+                                for topic in topics {
+                                    let _ = subscriber.try_subscribe(*topic, QoS::AtLeastOnce);
+                                }
                             }
                             Packet::Publish(p) => {
                                 if tx.send(p).is_err() {

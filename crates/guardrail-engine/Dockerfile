@@ -4,7 +4,7 @@ FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# The caches are shared by all three images, so the libraries compile once.
+# The caches are shared by all Arivien images, so the libraries compile once.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=arivien-target,target=/src/target,sharing=locked \
     cargo build --release --locked -p guardrail-engine && cp target/release/arivien-guardrails /arivien-guardrails
@@ -18,7 +18,7 @@ RUN apt-get update \
  && install -d -o arivien -g arivien -m 0750 /data /raw /backup
 COPY --from=build /arivien-guardrails /usr/local/bin/arivien-guardrails
 USER arivien
-ARG VERSION=0.1.0
+ARG VERSION=0.2.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-guardrails" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 # The process runs, and it heard from the broker within the last minute.

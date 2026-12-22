@@ -18,7 +18,7 @@ fn main() {
     let policy_file = env("POLICY_FILE", "/policies/policy.json");
     telemetry::log(SERVICE, "info", "starting", json!({"budget": format!("{budget:?}")}));
     telemetry::serve_metrics();
-    let bus = Bus::connect(SERVICE, TOPIC_GUARDED);
+    let bus = Bus::connect(SERVICE, &[TOPIC_GUARDED]);
     loop {
         let Some(message) = bus.next(Duration::from_secs(60)) else { continue };
         let started = now();
@@ -44,7 +44,7 @@ fn main() {
                 let hours = args["hours"].as_f64().unwrap_or(24.0).clamp(1.0, 24.0 * 30.0);
                 store.earlier_events(&seen.event, hours * 3600.0).map(|n| json!({ "count": n })).map_err(|e| e.to_string())
             }
-            _ => Err("not available in v0.1".into()),
+            _ => Err("not available in v0.2".into()),
         });
         let topic = alert.topic();
         if !bus.send(topic, &json!(alert)) {

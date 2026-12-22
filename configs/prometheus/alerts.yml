@@ -11,6 +11,9 @@ groups:
       - alert: AgentBudgetUsedUp
         expr: sum(increase(arivien_budget_exhausted_total[1h])) > 3
         annotations: { summary: "The agent often stops before it finishes" }
+      - alert: PhoneMessagesFail
+        expr: increase(arivien_phone_total{result="failed"}[10m]) > 2
+        annotations: { summary: "Alerts do not reach the phone" }
       # Drift: far more is suppressed than in the week before.
       - alert: SuppressionDrift
         expr: >

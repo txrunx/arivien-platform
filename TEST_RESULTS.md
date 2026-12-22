@@ -1,58 +1,44 @@
 # Test results
 
-Version 0.1.0, run on 22 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
+Version 0.2.0, run on 22 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
 Compose 2.40.3 and Rust 1.100.1. Every line was executed, and the output is copied from that run.
+Lines 4 to 14 ran on a normal Linux disk, from empty volumes.
 
-| No. | Command | Exit code | Key output | Result |
-|---|---|---|---|---|
-| 1 | `cargo build --release` | 0 | `Finished release profile` | Pass |
-| 2 | `cargo test --release` | 0 | 32 tests passed, 0 failed | Pass |
-| 3 | `make test-golden` | 0 | 11 of 11 cases `ok` | Pass |
-| 4 | `docker compose --profile '*' config >/dev/null` | 0 | no output | Pass |
-| 5 | `make up-core` | 0 | 3 images built, 5 services started, from empty volumes | Pass |
-| 6 | `make health` | 0 | `HEALTHY`, 5 of 5 services | Pass |
-| 7 | `make smoke` | 0 | `SMOKE TEST PASSED` | Pass |
-| 8 | store queries (below) | 0 | `unauthorized_presence`, `pass` | Pass |
-| 9 | `make acceptance` | 0 | `ACCEPTANCE TEST PASSED`, 8 checks | Pass |
-| 10 | `make policy-check` | 0 | `PASS: 7/7` | Pass |
-| 11 | `make semantics-validate` | 0 | `semantics ok` | Pass |
-| 12 | `make backup, make restore` | 0 | 4 events deleted, 4 restored, wrong name refused | Pass |
-| 13 | core + obs + edge: health, smoke, metrics, traces, login | 0 | 9 of 9 services healthy | Pass |
-| 14 | broken thresholds.yaml while running | 0 | event held, no alert | Pass |
+| No. | What | Key output | Result |
+|---|---|---|---|
+| 1 | `cargo test` | 45 tests passed, 0 failed | Pass |
+| 2 | golden set, part of line 1 | 11 of 11 cases | Pass |
+| 3 | `docker compose --profile '*' config`, part of line 4 | no error | Pass |
+| 4 | `make up-core` | 5 images, 8 services started | Pass |
+| 5 | `make health` | `HEALTHY`, 8 of 8 services | Pass |
+| 6 | `make smoke` | `SMOKE TEST PASSED` | Pass |
+| 7 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 19 checks | Pass |
+| 8 | `make policy-check` | `PASS: 7/7` | Pass |
+| 9 | `make semantics-validate` | `semantics ok` | Pass |
+| 10 | phone service down, then back | message waited and arrived, screen showed the fault | Pass |
+| 11 | `make phone`, `make phone-test` without a phone, `make user` | work, wrong names refused | Pass |
+| 12 | ways out: approval screen, phone service | screen has no internet, phone service has no database | Pass |
+| 13 | `make backup`, `make restore`, `make audit` | deleted answer restored, signature valid | Pass |
+| 14 | core + obs: dashboards and metrics | login needed, all 5 services measured | Pass |
+| 15 | approval screen in a browser, 375 and 1280 pixels wide | answer with a note given by click, HTML in the note shown as text | Pass |
 
 ## make health
 
 ```text
 sh scripts/health.sh
+arivien-console running healthy
 arivien-guardrails running healthy
 arivien-harness running healthy
 arivien-normalizer running healthy
+arivien-notifier running healthy
 arivien-store running healthy
+caddy running healthy
+grafana running healthy
 mosquitto running healthy
+otel-collector running healthy
+prometheus running healthy
 HEALTHY
-exit 0 after 6 s
-```
-
-## make smoke
-
-```text
-sh scripts/smoke-test.sh
-{"actions_awaiting_approval":[],"alert_id":"1797956237.smoke-24006:unauthorized_presence","budget_exhausted":false,"camera":"dock","cost_usd":0.0,"created_at":1797956246.406665,"escalation_reasons":["high_risk_event"],"event_id":"1797956237.smoke-24006","event_type":"unauthorized_presence","observations":[{"result":{"Ok":{"count":0}},"tool":"zone_history"}],"planner":"mock","policy_version":"policy-1.0.0","procedural_version":"triage-1.0.0","requires_human_approval":true,"semantics_version":"zones-1.0.0;thresholds-1.0.0;events-1.0.0","severity":"high","steps_used":2,"summary":"unauthorized presence: person in after_hours on camera dock for 5 s, 0 earlier in 24 hours [event 1797956237.smoke-24006]","tokens_used":0,"trace_id":"777aaa8c80374c7d8da84adb92b818f1","zone":"after_hours"}
-unauthorized_presence|pass|arivien/alerts/pending
-SMOKE TEST PASSED
-exit 0 after 13 s
-```
-
-## Store queries
-
-```text
-docker compose --profile core exec -T arivien-normalizer sh -c 'sqlite3 /data/arivien.db "select event_id, json_extract(payload, \"$.event_type\") from events;"' && echo -- &&
-docker compose --profile core exec -T arivien-guardrails sh -c 'sqlite3 /data/arivien.db "select event_id, json_extract(payload, \"$.decision\") from decisions;"'
-
-1797956237.smoke-24006|unauthorized_presence
---
-1797956237.smoke-24006|pass
-exit 0 after 1 s
+exit 0 after 46 s
 ```
 
 ## make acceptance
@@ -67,82 +53,90 @@ PASS  guardrails back: the waiting event becomes an alert
 PASS  a budget of one step escalates a harmless event
 PASS  one trace id leads from event to decision to alert
 PASS  no raw camera message in the shared store
+PASS  the phone gets the alert
+PASS  the phone gets a reminder when nobody answers
+PASS  the phone message holds no place names
+PASS  no answer without a login
+PASS  no answer from another website
+PASS  the agent cannot approve its own alert
+PASS  a person can answer
+PASS  only once
+PASS  the answer is stored with the name from the login
+PASS  the signature is valid
+PASS  a changed answer is found
 ACCEPTANCE TEST PASSED
-exit 0 after 73 s
+exit 0 after 86 s
 ```
 
-## make test-golden
+## Phone, logins, backup, monitoring
 
 ```text
-person_after_hours                 ok
-dog_after_hours                    ok
-person_two_seconds                 ok
-truck_waits_at_dock                ok
-weak_person_score                  ok
-loiterer_at_entrance               ok
-visitor_walks_in                   ok
-long_stay_high_value_aisle         ok
-person_without_zone                ok
-named_person_after_hours           ok
-score_missing                      ok
-test golden_set ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-```
-
-## Broken rules file: decision, reason, detail, number of alerts
-
-```text
-hold|rules_available|thresholds.yaml: min_score: invalid type: string "sixty", expected f64 at line 4 column 12|0
-```
-
-## Monitoring stack
-
-```text
-arivien-guardrails running healthy
-arivien-harness running healthy
-arivien-normalizer running healthy
-arivien-store running healthy
-caddy running healthy
-grafana running healthy
-mosquitto running healthy
-otel-collector running healthy
-prometheus running healthy
-HEALTHY
-SMOKE TEST PASSED
-no login: 401  login: 200
-{'__name__': 'up', 'instance': 'arivien-normalizer:9100', 'job': 'arivien'} 1
-{'__name__': 'up', 'instance': 'arivien-harness:9100', 'job': 'arivien'} 1
-{'__name__': 'up', 'instance': 'otel-collector:8889', 'job': 'traces'} 1
-{'__name__': 'up', 'instance': 'arivien-guardrails:9100', 'job': 'arivien'} 1
-{'__name__': 'arivien_decisions_total', 'decision': 'pass', 'instance': 'arivien-guardrails:9100', 'job': 'arivien'} 1
-{'__name__': 'arivien_alerts_total', 'instance': 'arivien-harness:9100', 'job': 'arivien', 'topic': 'pending'} 1
-spans of one trace:
-      1     ID             : 11c1a8df64223de2
-      1     ID             : ed53749fbedb88b5
-      1     ID             : f26609fc533dd53b
-      1     Name           : guard
-      1     Name           : normalize
-      1     Name           : triage
-      3     Parent ID      : 
-      3     Trace ID       : c54f4643c04c45d2bde04d4d1791e4b0
-internet from arivien-core:
+== phone-test without a phone
+Not sent: no phone is connected
+make: *** [Makefile:20: phone-test] Error 1
+exit 2
+== make phone
+sh scripts/connect-phone.sh
+1. Install the app 'ntfy' on the phone.
+2. In the app: +, topic  arivien-RANDOM   (server https://ntfy.sh)
+3. make phone-test
+sh scripts/connect-phone.sh
+A phone is connected already (secrets/phone.json). To start again: echo '{}' > secrets/phone.json
+make: *** [Makefile:18: phone] Error 1
+exit 2
+== phone service is down
+{"fields":{"alert":"x.down:unauthorized_presence","error":"ntfy: Dns Failed"},"level":"error","message":"not sent","service":"arivien-notifier","ts":1797958250.3553967}
+"phone":{"error":"ntfy: Dns Failed","state":"failing"}
+== phone service is back
+{"message":"Please decide in Arivien.","priority":5,"title":"Person in a closed area","topic":"t"}
+== second login
+sh scripts/add-user.sh "x y"
+Use: make user LOGIN=name   (letters, digits, . _ -)
+make: *** [Makefile:23: user] Error 1
+{"actions":[],"alert_id":"x.down:unauthorized_presence","decided_at":1797958270.8566658,"note":"","person":"asha","policy_version":"policy-1.0.0","trace_id":"26bd69902b424236b00e864be3a4a3f0","verdict":"rejected"}
+== ways out
 bash: line 1: /dev/tcp/1.1.1.1/443: Network is unreachable
-exit 0 after 49 s
+/data:
+
+/run/secrets:
+mqtt_notifier
+phone
+== backup and restore of answers
+backup 20261222-222113
+20261222-222113
+restored 20261222-222113
+x.down:unauthorized_presence|asha|rejected
+1 answers, 0 changed afterwards
+== information
+arivien/alerts/notify
+== monitoring
+dashboards without login 401
+with login 200
+"instance":"arivien-guardrails:9100","job":"arivien"},"value":[1797958308.099,"1"]
+"instance":"arivien-normalizer:9100","job":"arivien"},"value":[1797958308.099,"1"]
+"instance":"arivien-notifier:9100","job":"arivien"},"value":[1797958308.099,"1"]
+"instance":"arivien-console:9100","job":"arivien"},"value":[1797958308.099,"1"]
+"instance":"otel-collector:8889","job":"traces"},"value":[1797958308.099,"1"]
+"instance":"arivien-harness:9100","job":"arivien"},"value":[1797958308.099,"1"]
+"result":"off"},"value":[1797958308.723,"3"]
+"result":"sent"},"value":[1797958308.723,"6"]
+"result":"failed"},"value":[1797958308.723,"3"]
+exit 0 after 69 s
 ```
 
 ## Not tested
 
+- A real phone. The messages went to `phone-stub`, which answers like ntfy. Nothing was sent to
+  ntfy.sh, and Telegram was not called at all.
+- Answering from a phone in the same network (`EDGE_BIND=0.0.0.0`).
 - Frigate itself and real cameras. All messages came from `mock-camera`.
-- Hermes, MiniCPM-V and OPA at run time: not part of v0.1.
+- Hermes, MiniCPM-V and OPA at run time: not part of v0.2.
 - The cloud gateway: only the gate has tests.
 - `cargo clippy` was not available here. It runs in CI.
 - Speed, many cameras at once, and running for days.
 
 ## Found and fixed during the run
 
-- On a normal Linux disk the broker could not open the certificate folder. The first run, on a
-  Windows drive in WSL2, hid this. GitHub found it. The certificate files are Docker secrets now,
-  and lines 5 to 7, 9 and 13 were repeated on a Linux disk.
-- `make restore` picked up the variable `NAME`, which WSL sets by itself, and left the services stopped. It uses `FROM` now, and always starts them again.
-- A mistake in the Caddyfile kept Caddy from starting.
-- Each restart made a backup and could push out good old ones. Now only when one is due.
+- A new alert moves the others down, so a click could answer the wrong one. The buttons now
+  ignore clicks for 0.8 seconds after the page moved.
+- `make restore` did not stop the approval screen, which has the database open too.

@@ -1,6 +1,6 @@
 # Arivien Platform: architecture
 
-Version 0.1.0. **Later** means planned, with a seam in the code, and not running today.
+Version 0.2.0. **Later** means planned, with a seam in the code, and not running today.
 
 ## 1.1 Purpose & constraints
 
@@ -15,7 +15,7 @@ businesses. It runs on the customer's own computer.
 6. Personal data is removed before an agent sees an event.
 7. Business meaning is versioned configuration, not code.
 8. The agent proposes, the policy decides, the harness executes.
-9. The cloud is optional and gets selected metadata only.
+9. The cloud is optional and gets selected metadata only. Phone messages pass the same gate.
 10. Everything runs in containers.
 
 ## 1.2 Layer map
@@ -39,23 +39,29 @@ flowchart TB
     subgraph obs["network arivien-obs, no internet"]
       watch["otel-collector, prometheus, grafana<br/>L4 observability"]
     end
+    console["arivien-console<br/>approval screen"]
+    notifier["arivien-notifier<br/>gate, phone messages"]
     caddy["caddy<br/>TLS and login"]
   end
   person([Person])
+  phone([Phone, over ntfy or Telegram])
   cam --> frigate --> mqtt
   mqtt -->|frigate/events| norm -->|normalized| guard -->|guarded| harness
   sem --> norm & guard
   pol --> harness
   norm & guard & harness --> store
-  harness -->|pending, notify| person
+  harness -->|pending, notify| notifier --> phone --> person
+  store --> console -->|reminder| notifier
+  caddy --> console
   norm & guard & harness -.-> watch
   person --> caddy --> watch
 ```
 
 The arrows between the Rust services all go through `mosquitto`.
 
-| ID | Layer | In v0.1 |
+| ID | Layer | In v0.2 |
 |---|---|---|
+| L3 | Approval by a person | `arivien-console`, signed answers |
 | L0 | Scope and policy | `policies/policy.json`, Rego twins with tests |
 | L1 | Normalization and ontology | `arivien-normalizer` |
 | KP-1 | Semantic layer | `semantics/*.yaml` |
@@ -82,7 +88,8 @@ sequenceDiagram
   Note over G: rules, then remove raw_payload
   G->>H: decision and redacted event
   Note over H: only pass goes on
-  H->>P: arivien/alerts/pending or notify
+  H->>P: alert, on the phone and on the screen
+  P->>H: answer, signed and stored
 ```
 
 Each stage stores its result first or holds the event, and uses the same `trace_id`.
@@ -97,7 +104,7 @@ The rules use the first. The agent asks both through narrow tools, never with SQ
 
 | Topology | Profiles | State |
 |---|---|---|
-| Local, one site | `core`, `frigate`, `obs`, `edge` | v0.1 |
+| Local, one site | `core`, `frigate`, `obs` | v0.2 |
 | Local plus metadata in the cloud | also `cloud-gateway` | **Later.** The gate exists and is tested |
 | Several sites | Each site as above, one cloud overview | **Later** |
 
@@ -119,15 +126,19 @@ Each site works alone. Losing the internet does not stop alerts on site.
 | 10 | Knowledge graph as SQL views | Cannot differ from the facts | No graph search language |
 | 11 | Budgets used up means a person decides | A stopped agent never hides an alert | More work for people when budgets are too small |
 | 12 | Traces sent with a few lines of own code | No large library | Only simple spans |
+| 13 | Phone service apart from the approval screen | The part with internet has no database, the part with the database has no internet | Two small services |
+| 14 | Caddy proves itself to the console with a key | No service inside, and no agent, can approve an alert | One more secret |
+| 15 | Approval only on the site's own screen, not in the chat app | Nobody outside can answer through ntfy or Telegram | The phone must reach the site |
 
 ## 1.7 Network and trust boundaries
 
 | Network | Members | Internet |
 |---|---|---|
 | `arivien-edge` | `frigate`, `mosquitto`, `caddy` | Yes, Frigate must reach cameras |
-| `arivien-core` | `mosquitto`, three Rust services, `mock-camera`, `mosquitto-sub` | No |
-| `arivien-obs` | three Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
-| `arivien-cloud-egress` | nobody, reserved for `arivien-gateway` | Later |
+| `arivien-core` | `mosquitto`, five Rust services, `mock-camera`, `mosquitto-sub` | No |
+| `arivien-front` | `caddy`, `arivien-console` | No |
+| `arivien-obs` | five Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
+| `arivien-cloud-egress` | `arivien-notifier`, later `arivien-gateway`; `phone-stub` in tests | Yes |
 
 `arivien-store` has no network at all. Caddy is on `arivien-edge` because a published port
 needs a network that is not internal.
@@ -138,4 +149,5 @@ needs a network that is not internal.
 | Raw to redacted | Guardrails remove `raw_payload`. Broker rights and volumes keep it away from the harness |
 | Decision to action | Tool policy, approval by a person |
 | Site to people | Caddy with TLS and a login |
-| Site to cloud | `cloud_gate`: an allow-list. Later |
+| Site to phone service | `cloud_gate`: an allow-list. Zone and camera only with `PHONE_DETAILS=on` |
+| Site to cloud | The same gate. Later |

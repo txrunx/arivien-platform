@@ -1,6 +1,6 @@
 //! Classification gate for the only way out of the site.
 //! SEAM: the future `arivien-gateway` service (profile cloud-gateway) calls this
-//! on every alert before it sends anything. No service sends anything in v0.1.
+//! on every alert before it sends anything. `arivien-notifier` uses it today.
 
 use serde_json::{Map, Value};
 

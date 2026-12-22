@@ -40,11 +40,16 @@ repository. A second copy as `compose.local.yml` would soon differ, so there is 
 
 | Profile | Services |
 |---|---|
-| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-store` |
+| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-console`, `arivien-notifier`, `arivien-store`, `caddy` |
 | `frigate` | `frigate` |
 | `obs` | `otel-collector`, `prometheus`, `grafana` |
-| `edge` | `caddy` |
-| `dev` | `mock-camera`, `mosquitto-sub` |
+| `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub` |
+
+| Address | Shows | Login |
+|---|---|---|
+| `https://localhost:8443` | Approval screen | `admin` and those made with `make user` |
+| `https://localhost:8444` | Frigate | Its own |
+| `https://localhost:8445` | Dashboards | Same as the approval screen |
 
 ## 4.4 Frigate config essentials
 
@@ -68,10 +73,14 @@ Frigate opens at `https://localhost:8444` with its own login. Its first password
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
-| `ARIVIEN_VERSION` | `0.1.0` | Image version |
+| `ARIVIEN_VERSION` | `0.2.0` | Image version |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
 | `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 4, 4000, 0.05, 20 | Budgets for one event |
+| `PHONE_FOR` | `pending` | `all` also sends information |
+| `PHONE_DETAILS` | `off` | `on` adds zone, camera and duration to the message |
+| `ARIVIEN_URL` | empty | Address that opens when you tap the message |
+| `REMIND_AFTER_S` | `300` | One reminder without an answer. `0` = never |
 | `BACKUP_EVERY_S`, `BACKUP_KEEP` | 86400, 14 | Backup rhythm and number |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | `make up-full` sets it |
 | `EDGE_BIND` | `127.0.0.1` | `0.0.0.0` opens the dashboards to the network |
@@ -82,7 +91,30 @@ Frigate opens at `https://localhost:8444` with its own login. Its first password
 `make secrets` makes random passwords and a certificate. It never replaces existing
 files. `make up-core` runs it for you.
 
-- Dashboards: user `admin`, password in `secrets/caddy_admin`.
+- Approval screen and dashboards: user `admin`, password in `secrets/caddy_admin`.
+- Each person who answers alerts gets a login of their own: `make user LOGIN=asha`. The
+  name is stored with each answer. To remove one, delete the line in
+  `secrets/caddy_users` and restart `caddy`.
+
+**Phone with ntfy:** `make phone`, follow the three steps it prints. Whoever knows the
+topic can read the messages. Your own ntfy server: `NTFY_SERVER=https://... make phone`.
+
+**Phone with Telegram:** make a bot with @BotFather, write a message to it, and put this in
+`secrets/phone.json`:
+
+```json
+{"telegram": {"token": "123456:ABC...", "chat": "987654321"}}
+```
+
+The chat number is in `https://api.telegram.org/bot<token>/getUpdates`. Check both ways with
+`make phone-test`. No restart is needed.
+
+**Answer on the phone:** the phone must reach the computer. In the same network set
+`EDGE_BIND=0.0.0.0` and `ARIVIEN_URL=https://<address of the computer>:8443`, then
+`make up-core`. From outside use a VPN. Do not open the port in the router.
+
+Other secrets:
+
 - New passwords: delete the files in `secrets/`, run `make secrets`, then `make down` and
   `make up-core`.
 - A camera password does not belong in `configs/frigate/config.yml`, which is in Git. Put
@@ -100,6 +132,7 @@ Done by this repository:
 - [x] One broker password per service, each limited to its topics.
 - [x] No root, read-only file systems, no capabilities, `no-new-privileges`.
 - [x] The networks `arivien-core` and `arivien-obs` have no way to the internet.
+- [x] The service with internet has no database. The approval screen has no internet.
 - [x] Raw camera messages are on a volume of their own.
 
 To do on each customer site:
@@ -107,6 +140,7 @@ To do on each customer site:
 - [ ] Encrypt the disk. Volumes and backups are not encrypted by Arivien.
 - [ ] Remove the user `mock-camera` from `configs/mosquitto/acl` and `scripts/init-secrets.sh`.
 - [ ] Put cameras in a network of their own without internet.
+- [ ] Tell the customer that phone messages pass through ntfy or Telegram, or use an own server.
 - [ ] Before `EDGE_BIND=0.0.0.0`: use a trusted certificate and a firewall.
 - [ ] Copy backups to another device.
 - [ ] Agree how long events are kept, and tell staff about the cameras.
@@ -137,7 +171,7 @@ section 3.15.
 make up-core      # build and start
 make health       # waits until everything is healthy
 make smoke        # a pretend person must lead to an alert
-make acceptance   # dog, stopped guardrails, budget, trace, broker rights
+make acceptance   # dog, stopped guardrails, budget, broker rights, phone, answers
 ```
 
 `make acceptance` stops and restarts services for a moment. Do not run it on a site that
@@ -170,6 +204,7 @@ docker cp "$(docker compose --profile core ps -q arivien-store)":/backup ./backu
 | No alert, decision is `suppress` | A rule failed | Query below |
 | No alert, decision is `hold` | Zone unknown, no score, broken file, full disk | Query below |
 | No event at all | Camera off, or no zone in Frigate | Frigate at port 8444 |
+| "Phone messages do not arrive" on the screen | Internet, topic or token | `make phone-test` shows the reason |
 | 502 in the browser | `obs` or `frigate` is not running | `make up-full` |
 | `arivien-store` unhealthy | The last backup failed | `docker compose --profile core logs arivien-store` |
 
@@ -189,6 +224,9 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `health` | Waits up to 90 s until all are healthy |
 | `smoke`, `acceptance` | Tests on the running stack |
 | `test`, `test-golden` | Rust tests. Without `cargo` they run in a container |
+| `phone`, `phone-test` | Connects a phone, sends a test |
+| `user LOGIN=name` | New login, or new password for it |
+| `audit` | Checks the signatures of all answers |
 | `backup`, `restore` | See 4.11 |
 | `policy-check` | Checks and tests the Rego policies |
 | `semantics-validate` | Checks the YAML files |

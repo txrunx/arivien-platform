@@ -1,14 +1,26 @@
 {
 	auto_https off
 }
-:8443 {
+(login) {
 	tls /run/secrets/tls_crt /run/secrets/tls_key
 	basic_auth {
 		import /run/secrets/caddy_users
 	}
-	reverse_proxy grafana:3000
+}
+# Approval screen. The two headers replace whatever a browser sends in their place.
+:8443 {
+	import login
+	reverse_proxy arivien-console:8080 {
+		header_up X-Arivien-User {http.auth.user.id}
+		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
+		header_up -Authorization
+	}
 }
 :8444 {
 	tls /run/secrets/tls_crt /run/secrets/tls_key
 	reverse_proxy frigate:8971
+}
+:8445 {
+	import login
+	reverse_proxy grafana:3000
 }

@@ -18,6 +18,10 @@ pub const TOPIC_NORMALIZED: &str = "arivien/events/normalized";
 pub const TOPIC_GUARDED: &str = "arivien/events/guarded";
 pub const TOPIC_PENDING: &str = "arivien/alerts/pending";
 pub const TOPIC_NOTIFY: &str = "arivien/alerts/notify";
+/// A pending alert that nobody has decided for a while. Written by the console.
+pub const TOPIC_REMINDER: &str = "arivien/alerts/reminder";
+/// Whether phone messages arrive. Written by the notifier, shown by the console.
+pub const TOPIC_PHONE: &str = "arivien/status/phone";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,7 +81,7 @@ pub struct NormalizedEvent {
     pub duration_s: f64,
     pub semantics_version: String,
     /// SEAM (PII redaction): the blurred picture an agent may see. Always None in
-    /// v0.1, so no picture reaches the agent at all.
+    /// v0.2, so no picture reaches the agent at all.
     pub redacted_snapshot_ref: Option<String>,
     /// Only on arivien/events/normalized and in the raw store. See `redacted`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +159,11 @@ CREATE TABLE IF NOT EXISTS decisions(
   event_key TEXT PRIMARY KEY, event_id TEXT NOT NULL, decision TEXT NOT NULL, decided_at REAL NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts(
   event_key TEXT PRIMARY KEY, event_id TEXT NOT NULL, topic TEXT NOT NULL, created_at REAL NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS alerts_topic ON alerts(topic, created_at);
+-- One answer for each alert, never changed. The signature covers the payload.
+CREATE TABLE IF NOT EXISTS approvals(
+  event_key TEXT PRIMARY KEY, person TEXT NOT NULL, verdict TEXT NOT NULL, decided_at REAL NOT NULL, payload TEXT NOT NULL, signature TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reminders(event_key TEXT PRIMARY KEY, sent_at REAL NOT NULL);
 -- Virtual knowledge graph (A-Box) over the same rows. The T-Box is semantics/*.yaml.
 CREATE VIEW IF NOT EXISTS kg_nodes AS
   SELECT DISTINCT 'camera:'||camera AS id, 'Camera' AS class FROM events
@@ -166,6 +175,24 @@ CREATE VIEW IF NOT EXISTS kg_edges AS
   UNION ALL SELECT 'event:'||event_key, 'occurredIn', 'zone:'||zone FROM events WHERE zone IS NOT NULL
   UNION ALL SELECT 'alert:'||event_key, 'raisedBy', 'event:'||event_key FROM alerts;
 ";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertList {
+    Waiting,
+    Decided,
+    Information,
+}
+
+/// What an event is called on the screen and on the phone.
+pub fn title(event_type: &str) -> &'static str {
+    match event_type {
+        "unauthorized_presence" => "Person in a closed area",
+        "potential_concealment" => "Long stay at valuable goods",
+        "loitering" => "Person waits at the entrance",
+        "vehicle_dwell" => "Vehicle waits at the dock",
+        _ => "New alert",
+    }
+}
 
 pub struct Store {
     db: Connection,
@@ -228,6 +255,59 @@ impl Store {
 
     pub fn save_alert(&self, e: &NormalizedEvent, topic: &str, alert: &Value) -> rusqlite::Result<()> {
         self.db.execute("INSERT OR IGNORE INTO alerts VALUES(?1,?2,?3,?4,?5)", params![e.key(), e.event_id, topic, now(), alert.to_string()])?;
+        Ok(())
+    }
+
+    /// Newest first. Each alert comes with its answer, if there is one.
+    pub fn alerts(&self, list: AlertList, limit: u32) -> rusqlite::Result<Vec<(Value, Option<Value>)>> {
+        let filter = match list {
+            AlertList::Waiting => "a.topic=?1 AND p.event_key IS NULL",
+            AlertList::Decided => "a.topic=?1 AND p.event_key IS NOT NULL",
+            AlertList::Information => "a.topic<>?1",
+        };
+        let sql = format!("SELECT a.payload, p.payload FROM alerts a LEFT JOIN approvals p USING(event_key) WHERE {filter} ORDER BY a.created_at DESC LIMIT ?2");
+        let parse = |s: String| serde_json::from_str(&s).unwrap_or(Value::Null);
+        let mut query = self.db.prepare_cached(&sql)?;
+        let rows = query.query_map(params![TOPIC_PENDING, limit], |r| Ok((parse(r.get(0)?), r.get::<_, Option<String>>(1)?.map(parse))))?;
+        rows.collect()
+    }
+
+    pub fn waiting_count(&self) -> rusqlite::Result<u32> {
+        let sql = "SELECT COUNT(*) FROM alerts a LEFT JOIN approvals p USING(event_key) WHERE a.topic=?1 AND p.event_key IS NULL";
+        self.db.query_row(sql, [TOPIC_PENDING], |r| r.get(0))
+    }
+
+    /// An alert that waits for a person.
+    pub fn pending_alert(&self, key: &str) -> rusqlite::Result<Option<Value>> {
+        let found: Option<String> = self.db.query_row("SELECT payload FROM alerts WHERE event_key=?1 AND topic=?2", [key, TOPIC_PENDING], |r| r.get(0)).optional()?;
+        Ok(found.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// False when somebody was faster: the first answer counts.
+    pub fn save_approval(&self, key: &str, person: &str, verdict: &str, decided_at: f64, payload: &str, signature: &str) -> rusqlite::Result<bool> {
+        let sql = "INSERT OR IGNORE INTO approvals VALUES(?1,?2,?3,?4,?5,?6)";
+        Ok(self.db.execute(sql, params![key, person, verdict, decided_at, payload, signature])? == 1)
+    }
+
+    /// (key, person, verdict, payload, signature) of every answer, for the audit.
+    pub fn approvals(&self) -> rusqlite::Result<Vec<[String; 5]>> {
+        let mut query = self.db.prepare("SELECT event_key, person, verdict, payload, signature FROM approvals ORDER BY decided_at")?;
+        let rows = query.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]))?;
+        rows.collect()
+    }
+
+    /// Pending alerts created between the two times that nobody was reminded of yet.
+    pub fn due_reminders(&self, from: f64, to: f64) -> rusqlite::Result<Vec<(String, Value)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT a.event_key, a.payload FROM alerts a LEFT JOIN approvals p USING(event_key) LEFT JOIN reminders r USING(event_key)
+             WHERE a.topic=?1 AND p.event_key IS NULL AND r.event_key IS NULL AND a.created_at BETWEEN ?2 AND ?3 ORDER BY a.created_at LIMIT 20",
+        )?;
+        let rows = query.query_map(params![TOPIC_PENDING, from, to], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|r| r.map(|(k, p)| (k, serde_json::from_str(&p).unwrap_or(Value::Null)))).collect()
+    }
+
+    pub fn save_reminder(&self, key: &str) -> rusqlite::Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO reminders VALUES(?1,?2)", params![key, now()])?;
         Ok(())
     }
 

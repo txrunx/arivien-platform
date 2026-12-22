@@ -2,17 +2,28 @@
 SHELL := /bin/sh
 CORE  := docker compose --profile core
 ALL   := docker compose --profile '*'
-FULL  := docker compose --profile core --profile frigate --profile obs --profile edge
+FULL  := docker compose --profile core --profile frigate --profile obs
 OPA   := openpolicyagent/opa:1.23.3-static@sha256:897ef5d4b6620fdefbf24cc2bcb82d1fddc66d0f89235f4ca723710b722323a2
 RUST  := rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
 # Uses cargo from this computer, or a container when there is none.
 CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v arivien-cargo:/usr/local/cargo/registry -v arivien-target:/target -e CARGO_TARGET_DIR=/target -w /src $(RUST) cargo)
 export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
-.PHONY: secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate ci
+.PHONY: phone phone-test user audit secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate ci
 
 secrets:
 	sh scripts/init-secrets.sh
+# Phone alerts through ntfy with a new random topic. Telegram: docs/04-local-setup.md
+phone: secrets
+	sh scripts/connect-phone.sh
+phone-test:
+	$(CORE) exec -T arivien-notifier /usr/local/bin/arivien-notifier --test
+# make user LOGIN=asha      somebody else who may answer alerts
+user: secrets
+	sh scripts/add-user.sh "$(LOGIN)"
+# Finds answers that were changed in the database
+audit:
+	$(CORE) exec -T arivien-console /usr/local/bin/arivien-console --audit
 up-core: secrets
 	$(CORE) up -d --build
 up-full: secrets
@@ -39,7 +50,7 @@ restore:
 ifndef FROM
 	$(CORE) exec -T arivien-store sh /scripts/backup.sh list
 else
-	$(CORE) stop arivien-normalizer arivien-guardrails arivien-harness arivien-store
+	$(CORE) stop arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-store
 	$(CORE) run --rm -T --no-deps arivien-store sh /scripts/backup.sh restore $(FROM); result=$$?; $(CORE) up -d; exit $$result
 endif
 policy-check:

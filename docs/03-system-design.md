@@ -1,6 +1,6 @@
 # Arivien Platform: system design
 
-Describes version 0.1.0 as it is in this repository. What is planned for later is
+Describes version 0.2.0 as it is in this repository. What is planned for later is
 marked **later** and has a seam in the code. Nothing marked later runs today.
 
 ## 3.1 Rust workspace layout
@@ -11,6 +11,8 @@ marked **later** and has a seam in the code. Nothing marked later runs today.
 | `frigate-normalizer` | `arivien-normalizer` | Only reader of `frigate/events` | `lib.rs` |
 | `guardrail-engine` | `arivien-guardrails` | Pass, suppress or hold | `lib.rs` |
 | `harness` | `arivien-harness` | Bounded agent loop, tool policy, routing | `lib.rs`, `policy.rs` |
+| `console` | `arivien-console` | Approval screen, signed answers, reminders | `lib.rs`, page in `page.html` |
+| `notifier` | `arivien-notifier` | Phone messages through ntfy and Telegram | `lib.rs` |
 
 Each `main.rs` only connects the logic to MQTT, the store and telemetry. That is why
 the golden set can replay recorded messages through the real code in milliseconds.
@@ -30,7 +32,7 @@ the golden set can replay recorded messages through the real code in millisecond
 | `score` | number or null | Frigate `top_score`. Null leads to a hold |
 | `started_at`, `duration_s` | seconds | |
 | `semantics_version` | text | Versions of all three YAML files |
-| `redacted_snapshot_ref` | text or null | **Seam** for redacted pictures. Always null in v0.1 |
+| `redacted_snapshot_ref` | text or null | **Seam** for redacted pictures. Always null in v0.2 |
 | `raw_payload` | object | Only on the normalized topic and in the raw store |
 
 `GuardrailDecision`: `event_id`, `event_type`, `trace_id`, `decision` (`pass`,
@@ -39,18 +41,23 @@ the golden set can replay recorded messages through the real code in millisecond
 
 `GuardedEvent`: `{decision, event}`, where the event has no `raw_payload`.
 
-`Alert`: `alert_id`, `trace_id`, `event_id`, `event_type`, `camera`, `zone`,
+`Alert`: `alert_id`, `trace_id`, `event_id`, `event_type`, `camera`, `zone`, `label`,
+`started_at`, `duration_s`,
 `severity`, `summary`, `requires_human_approval`, `escalation_reasons[]`,
 `actions_awaiting_approval[]`, `observations[]`, `budget_exhausted`, `steps_used`,
 `tokens_used`, `cost_usd`, `planner`, `procedural_version`, `policy_version`,
 `semantics_version`, `created_at`.
+
+`Approval`: `alert_id`, `trace_id`, `verdict` (`approved`: it is real, `rejected`: false
+alarm), `person`, `note`, `decided_at`, `actions`, `policy_version`. Signed with
+HMAC-SHA256.
 
 One Frigate object can become several events, at most one of each type. The key is
 `event_id:event_type`.
 
 | Database | Volume | Tables | Who can reach it |
 |---|---|---|---|
-| `arivien.db` | `arivien-store` | `events`, `decisions`, `alerts`; views `kg_nodes`, `kg_edges` | Three Rust services, `arivien-store` |
+| `arivien.db` | `arivien-store` | `events`, `decisions`, `alerts`, `approvals`, `reminders`; views `kg_nodes`, `kg_edges` | Normalizer, guardrails, harness, console, `arivien-store` |
 | `raw.db` | `arivien-raw` | `raw_events` | `arivien-normalizer`, `arivien-store` |
 
 Both use SQLite in WAL mode.
@@ -62,8 +69,10 @@ Both use SQLite in WAL mode.
 | `frigate/events` | Frigate | `arivien-normalizer` only | Raw Frigate message |
 | `arivien/events/normalized` | `arivien-normalizer` | `arivien-guardrails` | `NormalizedEvent` |
 | `arivien/events/guarded` | `arivien-guardrails` | `arivien-harness`, operator | `GuardedEvent` |
-| `arivien/alerts/pending` | `arivien-harness` | operator | Alert that a person must decide |
-| `arivien/alerts/notify` | `arivien-harness` | operator | Alert for information |
+| `arivien/alerts/pending` | `arivien-harness` | operator, `arivien-notifier` | Alert that a person must decide |
+| `arivien/alerts/notify` | `arivien-harness` | operator, `arivien-notifier` | Alert for information |
+| `arivien/alerts/reminder` | `arivien-console` | operator, `arivien-notifier` | Pending alert without an answer |
+| `arivien/status/phone` | `arivien-notifier` | operator, `arivien-console` | `ok`, `off` or `failing` with the reason |
 
 Every client has its own password, and `configs/mosquitto/acl` limits it to these
 topics. So "only the normalizer reads `frigate/events`" is enforced by the broker.
@@ -119,7 +128,7 @@ guarded event ─▶ observation ─▶ planner ─▶ tool policy ─▶ tool �
 | Feedback | Returns the result, or "denied" and "waits for approval" | `Observation` |
 | Verification | The summary must name its event id. Budgets are checked | `run` |
 
-| Component | Responsibility in v0.1 |
+| Component | Responsibility in v0.2 |
 |---|---|
 | Loop control | Ends after `HARNESS_MAX_STEPS` |
 | Token, cost and time budgets | One limit each. When reached, the next action is not done |
@@ -141,9 +150,22 @@ source, or the policy file cannot be read.
 sentence. It uses two, not one, so that a budget of one step can be tested.
 Hermes with MiniCPM-V implements the same trait later.
 
+**Approval.** `arivien-console` shows waiting alerts and takes one answer for each. Caddy
+checks the login, replaces the headers `X-Arivien-User` and `X-Arivien-Proxy`, and the
+console refuses every request without the right proxy key. An answer also needs a header
+that only the page can send, so another website cannot answer for a signed-in person.
+Actions that wait for approval are recorded with the answer. Running them is **later**.
+
+**Phone.** `arivien-notifier` sends pending alerts, and information too with
+`PHONE_FOR=all`. The message holds the kind of event. Zone, camera and duration are added
+only with `PHONE_DETAILS=on`. When the gate refuses an alert, the phone gets "New alert"
+without content. A message that cannot be sent is tried again, at most a minute apart, for
+one day, and says how late it is. After `REMIND_AFTER_S` without an answer there is one
+reminder.
+
 ## 3.7 Memory tiers table
 
-| Tier | Holds | v0.1 | Kept |
+| Tier | Holds | v0.2 | Kept |
 |---|---|---|---|
 | Sensory | Current tracks | Memory of the normalizer | Until the object leaves |
 | Working | Event and observations of one run | Harness, one event | Seconds |
@@ -153,7 +175,7 @@ Hermes with MiniCPM-V implements the same trait later.
 
 ## 3.8 Tooling layer table with risk levels
 
-| Tool | Risk | Policy | v0.1 |
+| Tool | Risk | Policy | v0.2 |
 |---|---|---|---|
 | `zone_history` | READ | runs | Works: same event type in this zone, last hours |
 | `redacted_snapshot` | READ | runs | Answers "not available": no redaction yet |
@@ -197,6 +219,8 @@ WHERE a.predicate = 'raisedBy' AND z.predicate = 'occurredIn' AND z.object = 'zo
 | Disk full | Decision cannot be stored: hold | `arivien_store_errors_total`, `EventsHeld` |
 | Agent hangs or loops | Step and time budgets | `budget_exhausted` in the alert |
 | Agent ignores its deadline | It is stopped only when it returns. The real agent needs a timeout in its own network call | Alerts stop, no log lines |
+| Internet or phone service down | Messages wait in the broker and are tried again. The screen says so | `PhoneMessagesFail`, notice on the screen |
+| Approval screen down | Phone messages still go out, no reminders | Unhealthy, `ServiceDown` |
 | Computer restarts | All data is on volumes, containers restart | |
 
 A held event is stored with its reason. It gets no alert by itself: watch the metric.
@@ -212,12 +236,16 @@ The broker keeps waiting messages up to 100,000 and 14 days.
 | `arivien_agent_steps_total` | `planner` |
 | `arivien_budget_exhausted_total` | `planner` |
 | `arivien_store_errors_total` | `service` |
+| `arivien_phone_total` | `result`: sent, failed, off, given_up |
+| `arivien_reminders_total` | `service` |
+| `arivien_answers_total` | `status`: HTTP status of each answer |
 | `arivien_trace_calls_total`, `arivien_trace_duration_milliseconds_*` | From the spans, made by the collector |
 
 - **Logs:** one JSON object per line, with `trace_id`.
 - **Traces:** spans `normalize`, `guard` and `triage` under the same trace id, sent with
   OTLP over HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **Prometheus alerts:** `ServiceDown`, `EventsHeld`, `AgentBudgetUsedUp`,
+  `PhoneMessagesFail`,
   `SuppressionDrift` (share of suppressed events 30 percent above the week before).
 
 ## 3.12 Acceptance tests
@@ -235,6 +263,9 @@ The broker keeps waiting messages up to 100,000 and 14 days.
 | 9 | Cloud gate drops raw payloads, pictures and names | `make test` |
 | 10 | Clean start, all healthy | `make up-core health smoke` |
 | 11 | Broker refuses `frigate/events` to other clients | `make acceptance` |
+| 12 | Phone gets alert and reminder, without place names | `make acceptance` |
+| 13 | Only a signed-in person can answer, once. The agent cannot | `make acceptance` |
+| 14 | A changed answer is found | `make acceptance`, `make audit` |
 
 The results of the last run are in [TEST_RESULTS.md](../TEST_RESULTS.md).
 
@@ -246,13 +277,16 @@ The results of the last run are in [TEST_RESULTS.md](../TEST_RESULTS.md).
 | `arivien-normalizer` | `arivien/normalizer` | core | core, obs | `arivien-store`, `arivien-raw` | Process runs and heard the broker within a minute |
 | `arivien-guardrails` | `arivien/guardrails` | core | core, obs | `arivien-store` | same |
 | `arivien-harness` | `arivien/harness` | core | core, obs | `arivien-store` | same |
+| `arivien-console` | `arivien/console` | core | core, front, obs | `arivien-store` | same |
+| `arivien-notifier` | `arivien/notifier` | core | core, obs, cloud-egress | | same |
 | `arivien-store` | `arivien/normalizer` | core | none | `arivien-store`, `arivien-raw`, `backup` | Database answers, last backup worked |
 | `frigate` | `frigate:0.18.4` | frigate | edge | `frigate-config`, `frigate-media` | API version |
 | `otel-collector` | `opentelemetry-collector-contrib:0.167.0` | obs | obs | | Config check only |
 | `prometheus` | `prometheus:v3.17.0` | obs | obs | `prometheus-data` | `promtool check healthy` |
 | `grafana` | `grafana:13.4.1` | obs | obs | `grafana-data` | API health |
-| `caddy` | `caddy:2.11.9` | edge | edge, obs | `caddy-data` | Admin API |
+| `caddy` | `caddy:2.11.9` | core | edge, front, obs | `caddy-data` | Admin API |
 | `mock-camera` | `eclipse-mosquitto:2.0.23` | dev | core | | Process |
+| `phone-stub` | `eclipse-mosquitto:2.0.23` | dev | cloud-egress | | Process |
 | `mosquitto-sub` | `eclipse-mosquitto:2.0.23` | dev | core | | Process |
 
 All images are pinned by digest. All services except Frigate run without root, with a
@@ -268,10 +302,13 @@ with a GPU reservation), `arivien-kg`, `arivien-vector` and `opa` (profile
 
 | File | Used by | In Git |
 |---|---|---|
-| `secrets/arivien-normalizer`, `-guardrails`, `-harness` | That service, for MQTT | no |
+| `secrets/arivien-normalizer`, `-guardrails`, `-harness`, `-console`, `-notifier` | That service, for MQTT | no |
+| `secrets/console_proxy_key` | Caddy and console | no |
+| `secrets/approval_key` | Signature of answers. Keep a copy: without it old answers cannot be checked | no |
+| `secrets/phone.json` | Topic or token for phone messages | no |
 | `secrets/frigate`, `secrets/operator`, `secrets/mock-camera` | Frigate, people, tests | no |
 | `secrets/mosquitto_users` | Broker, hashed passwords | no |
-| `secrets/caddy_admin`, `secrets/caddy_users` | Dashboard login, plain and hashed | no |
+| `secrets/caddy_admin`, `secrets/caddy_users` | Login for screen and dashboards, plain and hashed | no |
 | `secrets/grafana_admin` | Grafana administrator | no |
 | `certs/server.crt`, `certs/server.key` | Broker port 8883, Caddy | no |
 | `.env` | Settings without secrets | no, example is |
