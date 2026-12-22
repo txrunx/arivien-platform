@@ -1,0 +1,7 @@
+# Raise the version whenever a number changes: every event, decision and alert records it.
+version: "thresholds-1.0.0"
+min_duration_s: 5            # below this there is not enough evidence
+min_score: 0.60              # Frigate top_score
+min_score_by_event:
+  unauthorized_presence: 0.65
+  potential_concealment: 0.75

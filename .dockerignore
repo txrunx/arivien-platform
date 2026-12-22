@@ -1,0 +1,8 @@
+target
+.git
+.env
+*.db
+secrets
+certs
+docs
+backup

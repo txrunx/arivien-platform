@@ -1,0 +1,20 @@
+groups:
+  - name: arivien
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        annotations: { summary: "{{ $labels.instance }} does not answer" }
+      - alert: EventsHeld
+        expr: sum(increase(arivien_decisions_total{decision="hold"}[15m])) > 0
+        annotations: { summary: "Guardrails hold events: check semantics, zones and the disk" }
+      - alert: AgentBudgetUsedUp
+        expr: sum(increase(arivien_budget_exhausted_total[1h])) > 3
+        annotations: { summary: "The agent often stops before it finishes" }
+      # Drift: far more is suppressed than in the week before.
+      - alert: SuppressionDrift
+        expr: >
+          sum(rate(arivien_decisions_total{decision="suppress"}[6h])) / sum(rate(arivien_decisions_total[6h]))
+          > 1.3 * sum(rate(arivien_decisions_total{decision="suppress"}[7d])) / sum(rate(arivien_decisions_total[7d]))
+        for: 1h
+        annotations: { summary: "The share of suppressed events rose by more than 30 percent" }

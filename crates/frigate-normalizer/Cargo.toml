@@ -1,0 +1,16 @@
+[package]
+name = "frigate-normalizer"
+description = "The only consumer of frigate/events: turns raw messages into NormalizedEvent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "arivien-normalizer"
+path = "src/main.rs"
+
+[dependencies]
+event-store.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

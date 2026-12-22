@@ -1,0 +1,283 @@
+# Arivien Platform. Everything runs in containers; pick what you need with profiles:
+#   docker compose --profile core up -d          the pipeline
+#   core + frigate + obs + edge                  the full site (make up-full)
+#   dev                                          pretend camera and a listener
+# Reserved for later versions, not here yet: agent (hermes, minicpm), knowledge
+# (arivien-kg, arivien-vector, opa), cloud-gateway (arivien-gateway). See README.
+
+name: arivien
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-rust-env: &rust-env
+  TZ: ${TZ:-Asia/Kolkata}
+  MQTT_HOST: mosquitto
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+x-build-args: &build-args
+  VERSION: ${ARIVIEN_VERSION:-0.1.0}
+  COMMIT: ${ARIVIEN_COMMIT:-unknown}
+
+services:
+  # ---- core ---------------------------------------------------------------
+  mosquitto:
+    <<: *service
+    profiles: [core, dev]
+    image: eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
+    user: "1883:1883"
+    command: ["mosquitto", "-c", "/etc/arivien/mosquitto.conf"]
+    networks: [arivien-edge, arivien-core]
+    volumes:
+      - ./configs/mosquitto:/etc/arivien:ro
+      - ./certs:/certs:ro
+      - mqtt-data:/mosquitto/data
+    secrets: [mosquitto_users, mqtt_operator]
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -u operator -P \"$$(cat /run/secrets/mqtt_operator)\" -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  arivien-normalizer:
+    <<: *service
+    profiles: [core]
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.1.0}
+    build: { context: ., dockerfile: crates/frigate-normalizer/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs]
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_normalizer
+      MIN_DURATION_S: ${MIN_DURATION_S:-}
+      TRACK_TIMEOUT_S: ${TRACK_TIMEOUT_S:-300}
+    volumes:
+      - ./semantics:/semantics:ro
+      - arivien-store:/data
+      - arivien-raw:/raw            # raw camera messages: only here and in the backup
+    secrets: [mqtt_normalizer]
+
+  arivien-guardrails:
+    <<: *service
+    profiles: [core]
+    image: arivien/guardrails:${ARIVIEN_VERSION:-0.1.0}
+    build: { context: ., dockerfile: crates/guardrail-engine/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs]
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_guardrails
+      MIN_DURATION_S: ${MIN_DURATION_S:-}
+    volumes:
+      - ./semantics:/semantics:ro
+      - arivien-store:/data
+    secrets: [mqtt_guardrails]
+
+  arivien-harness:
+    <<: *service
+    profiles: [core]
+    image: arivien/harness:${ARIVIEN_VERSION:-0.1.0}
+    build: { context: ., dockerfile: crates/harness/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs]
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_harness
+      HARNESS_MAX_STEPS: ${HARNESS_MAX_STEPS:-4}
+      HARNESS_MAX_TOKENS: ${HARNESS_MAX_TOKENS:-4000}
+      HARNESS_MAX_COST_USD: ${HARNESS_MAX_COST_USD:-0.05}
+      HARNESS_MAX_SECONDS: ${HARNESS_MAX_SECONDS:-20}
+    volumes:
+      - ./policies:/policies:ro
+      - arivien-store:/data
+    secrets: [mqtt_harness]
+
+  # Looks after the SQLite files: scheduled backups, restore and audit queries.
+  arivien-store:
+    <<: *service
+    profiles: [core]
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.1.0}
+    depends_on: { arivien-normalizer: { condition: service_healthy } }
+    network_mode: none
+    command: ["sh", "/scripts/backup.sh", "loop"]
+    environment:
+      TZ: ${TZ:-Asia/Kolkata}
+      BACKUP_EVERY_S: ${BACKUP_EVERY_S:-86400}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./semantics:/site/semantics:ro
+      - ./policies:/site/policies:ro
+      - ./configs:/site/configs:ro
+      - arivien-store:/data
+      - arivien-raw:/raw
+      - backup:/backup
+    healthcheck:
+      test: ["CMD-SHELL", "sqlite3 /data/arivien.db 'SELECT 1 FROM events LIMIT 1' >/dev/null && test ! -e /backup/FAILED"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # ---- frigate --------------------------------------------------------------
+  frigate:
+    profiles: [frigate]
+    image: ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: ${FRIGATE_SHM:-256mb}     # about 64 MB for each 1080p camera
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-edge]
+    environment: { TZ: "${TZ:-Asia/Kolkata}" }
+    volumes:
+      - ./configs/frigate/config.yml:/config/config.yml:ro
+      - frigate-config:/config
+      - frigate-media:/media/frigate
+      - { type: tmpfs, target: /tmp/cache, tmpfs: { size: 1000000000 } }
+    # Hardware help, if the computer has it:
+    # devices: ["/dev/dri/renderD128:/dev/dri/renderD128", "/dev/bus/usb:/dev/bus/usb"]
+    secrets: [{ source: mqtt_frigate, target: FRIGATE_MQTT_PASSWORD }]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/api/version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+  # ---- obs ------------------------------------------------------------------
+  otel-collector:
+    <<: *service
+    profiles: [obs]
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otel/config.yaml"]
+    networks: [arivien-obs]
+    volumes: ["./configs/otel:/etc/otel:ro"]
+    # The image holds one program and no shell, so this only proves that it can run
+    # with this config. Prometheus watches whether it answers (alert ServiceDown).
+    healthcheck:
+      test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otel/config.yaml"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  prometheus:
+    <<: *service
+    profiles: [obs]
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=30d"]
+    networks: [arivien-obs]
+    volumes: ["./configs/prometheus:/etc/prometheus:ro", "prometheus-data:/prometheus"]
+    healthcheck:
+      test: ["CMD", "promtool", "check", "healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    <<: *service
+    profiles: [obs]
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    depends_on: { prometheus: { condition: service_healthy } }
+    networks: [arivien-obs]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_AUTH_BASIC_ENABLED: "false"        # Caddy asks for the password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"     # ... and then everybody may look
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/grafana/dashboards:/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    secrets: [grafana_admin]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---- edge -----------------------------------------------------------------
+  # The only published ports of the whole site.
+  caddy:
+    <<: *service
+    profiles: [edge]
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    cap_add: [NET_BIND_SERVICE]
+    networks: [arivien-edge, arivien-obs]
+    ports:
+      - "${EDGE_BIND:-127.0.0.1}:8443:8443"   # dashboards
+      - "${EDGE_BIND:-127.0.0.1}:8444:8444"   # Frigate
+    volumes:
+      - ./configs/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+      - { type: tmpfs, target: /config }
+    secrets: [caddy_users]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ---- dev ------------------------------------------------------------------
+  mock-camera: &dev
+    <<: *service
+    profiles: [dev]
+    image: eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9
+    user: "1883:1883"
+    entrypoint: ["sh", "/scripts/mock-camera.sh"]
+    command: ["loop"]
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core]
+    volumes: ["./scripts:/scripts:ro"]
+    secrets: [mqtt_mock_camera]
+    healthcheck: { test: ["CMD", "pgrep", "sh"], interval: 30s }
+
+  mosquitto-sub:
+    <<: *dev
+    entrypoint: ["sh", "/scripts/listen.sh"]
+    command: ["-v", "-t", "arivien/#"]
+    secrets: [mqtt_operator]
+    healthcheck: { test: ["CMD", "pgrep", "mosquitto_sub"], interval: 30s }
+
+networks:
+  arivien-edge: {}                       # cameras, Frigate, Caddy
+  arivien-core: { internal: true }       # no way out
+  arivien-obs: { internal: true }        # no way out
+  arivien-cloud-egress: {}               # reserved: arivien-gateway only
+
+volumes:
+  frigate-config:
+  frigate-media:
+  mqtt-data:
+  arivien-store:
+  arivien-raw:
+  prometheus-data:
+  grafana-data:
+  backup:
+  caddy-data:
+
+secrets:                                 # made by scripts/init-secrets.sh
+  mosquitto_users: { file: ./secrets/mosquitto_users }
+  mqtt_normalizer: { file: ./secrets/arivien-normalizer }
+  mqtt_guardrails: { file: ./secrets/arivien-guardrails }
+  mqtt_harness: { file: ./secrets/arivien-harness }
+  mqtt_frigate: { file: ./secrets/frigate }
+  mqtt_operator: { file: ./secrets/operator }
+  mqtt_mock_camera: { file: ./secrets/mock-camera }
+  grafana_admin: { file: ./secrets/grafana_admin }
+  caddy_users: { file: ./secrets/caddy_users }

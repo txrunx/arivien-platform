@@ -1,0 +1,15 @@
+[package]
+name = "guardrail-engine"
+description = "Deterministic pass, suppress or hold decision before any agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "arivien-guardrails"
+path = "src/main.rs"
+
+[dependencies]
+event-store.workspace = true
+serde_json.workspace = true

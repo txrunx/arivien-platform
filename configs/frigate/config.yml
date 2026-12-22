@@ -1,0 +1,27 @@
+# Zone names must exist in semantics/zones.yaml.
+mqtt:
+  enabled: true
+  host: mosquitto
+  user: frigate
+  password: "{FRIGATE_MQTT_PASSWORD}"
+tls:
+  enabled: false        # Caddy does TLS
+detectors:
+  cpu1: { type: cpu, num_threads: 3 }   # replace by a Coral, OpenVINO or GPU on site
+objects:
+  track: [person, car, truck, bus, dog]
+record:
+  enabled: true
+  continuous: { days: 0 }
+  motion: { days: 3 }
+snapshots: { enabled: true, retain: { default: 7 } }
+cameras:
+  dock:
+    enabled: false      # set the address and switch it on
+    ffmpeg:
+      inputs:
+        - { path: "rtsp://192.0.2.10:554/stream2", roles: [detect, record] }
+    detect: { width: 1280, height: 720, fps: 5 }
+    zones:
+      loading_dock: { coordinates: "0.05,0.55,0.60,0.55,0.60,1,0.05,1", objects: [car, truck, bus] }
+      after_hours: { coordinates: "0.60,0.30,1,0.30,1,1,0.60,1", objects: [person] }

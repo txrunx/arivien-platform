@@ -1,0 +1,52 @@
+# make up-core && make health && make smoke
+SHELL := /bin/sh
+CORE  := docker compose --profile core
+ALL   := docker compose --profile '*'
+FULL  := docker compose --profile core --profile frigate --profile obs --profile edge
+OPA   := openpolicyagent/opa:1.23.3-static@sha256:897ef5d4b6620fdefbf24cc2bcb82d1fddc66d0f89235f4ca723710b722323a2
+RUST  := rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+# Uses cargo from this computer, or a container when there is none.
+CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v arivien-cargo:/usr/local/cargo/registry -v arivien-target:/target -e CARGO_TARGET_DIR=/target -w /src $(RUST) cargo)
+export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+
+.PHONY: secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate ci
+
+secrets:
+	sh scripts/init-secrets.sh
+up-core: secrets
+	$(CORE) up -d --build
+up-full: secrets
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 $(FULL) up -d --build
+down:
+	$(ALL) down
+logs:
+	$(ALL) logs -f --tail 100
+health:
+	sh scripts/health.sh
+smoke:
+	sh scripts/smoke-test.sh
+acceptance:
+	sh scripts/acceptance-test.sh
+test:
+	$(CARGO) test --release --locked
+test-golden:
+	$(CARGO) test --release --locked -p harness --test golden -- --nocapture
+backup:
+	$(CORE) exec -T arivien-store sh /scripts/backup.sh now
+# make restore                      shows the backups
+# make restore FROM=20261222-230000  puts one back; the services start again in any case
+restore:
+ifndef FROM
+	$(CORE) exec -T arivien-store sh /scripts/backup.sh list
+else
+	$(CORE) stop arivien-normalizer arivien-guardrails arivien-harness arivien-store
+	$(CORE) run --rm -T --no-deps arivien-store sh /scripts/backup.sh restore $(FROM); result=$$?; $(CORE) up -d; exit $$result
+endif
+policy-check:
+	docker run --rm --network none -v "$(CURDIR)/policies":/policies:ro $(OPA) check --strict /policies
+	docker run --rm --network none -v "$(CURDIR)/policies":/policies:ro $(OPA) test /policies -v
+semantics-validate:
+	$(CORE) run --rm -T --no-deps arivien-normalizer /usr/local/bin/arivien-normalizer --check-semantics
+ci: test policy-check
+	docker compose --profile '*' config -q
+	$(CORE) build

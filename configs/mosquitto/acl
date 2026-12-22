@@ -1,0 +1,25 @@
+# The architecture, enforced by the broker: only the normalizer reads frigate/events.
+user frigate
+topic readwrite frigate/#
+
+user arivien-normalizer
+topic read frigate/events
+topic write arivien/events/normalized
+
+user arivien-guardrails
+topic read arivien/events/normalized
+topic write arivien/events/guarded
+
+user arivien-harness
+topic read arivien/events/guarded
+topic write arivien/alerts/#
+
+# People and dashboards. Not the normalized topic: it carries raw camera messages.
+user operator
+topic read arivien/events/guarded
+topic read arivien/alerts/#
+topic read $SYS/broker/uptime
+
+# Tests only. Remove this user on a customer site.
+user mock-camera
+topic write frigate/events

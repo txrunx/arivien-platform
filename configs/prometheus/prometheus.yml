@@ -1,0 +1,8 @@
+global: { scrape_interval: 15s, evaluation_interval: 15s }
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: arivien
+    static_configs:
+      - targets: ["arivien-normalizer:9100", "arivien-guardrails:9100", "arivien-harness:9100"]
+  - job_name: traces
+    static_configs: [{ targets: ["otel-collector:8889"] }]

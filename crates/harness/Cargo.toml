@@ -1,0 +1,20 @@
+[package]
+name = "harness"
+description = "Bounded agent loop with budgets, a tool policy and human approval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "arivien-harness"
+path = "src/main.rs"
+
+[dependencies]
+event-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+frigate-normalizer.workspace = true
+guardrail-engine.workspace = true

@@ -1,0 +1,13 @@
+{
+  "policy_version": "policy-1.0.0",
+  "procedural_version": "triage-1.0.0",
+  "high_risk_events": ["unauthorized_presence", "potential_concealment"],
+  "tools": {
+    "zone_history": "READ",
+    "redacted_snapshot": "READ",
+    "annotate_event": "WRITE",
+    "create_ticket": "EXECUTE",
+    "unlock_door": "CRITICAL",
+    "delete_recording": "CRITICAL"
+  }
+}

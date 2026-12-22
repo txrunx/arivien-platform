@@ -1,0 +1,12 @@
+receivers:
+  otlp: { protocols: { http: { endpoint: 0.0.0.0:4318 } } }
+connectors:
+  spanmetrics: { namespace: arivien_trace, metrics_flush_interval: 15s }
+exporters:
+  debug: { verbosity: detailed }     # traces are readable in: docker compose logs otel-collector
+  prometheus: { endpoint: 0.0.0.0:8889 }
+service:
+  telemetry: { metrics: { level: none } }
+  pipelines:
+    traces: { receivers: [otlp], exporters: [debug, spanmetrics] }
+    metrics: { receivers: [spanmetrics], exporters: [prometheus] }

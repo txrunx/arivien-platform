@@ -1,0 +1,27 @@
+name: ci
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --profile '*' config -q
+      - run: docker compose --profile core build
+      - run: make policy-check
+      - run: make up-core
+      - run: make semantics-validate
+      - run: make health
+      - run: make smoke
+      - run: make acceptance
+      - if: failure()
+        run: docker compose --profile '*' logs --tail 100

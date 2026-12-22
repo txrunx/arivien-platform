@@ -1,0 +1,14 @@
+{
+	auto_https off
+}
+:8443 {
+	tls /certs/server.crt /certs/server.key
+	basic_auth {
+		import /run/secrets/caddy_users
+	}
+	reverse_proxy grafana:3000
+}
+:8444 {
+	tls /certs/server.crt /certs/server.key
+	reverse_proxy frigate:8971
+}

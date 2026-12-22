@@ -1,0 +1,139 @@
+# Arivien Platform: cloud setup
+
+**Design for a later version.** In v0.1 no service sends anything to a cloud, and there is
+no cloud to set up. What exists today is the classification gate, in
+`crates/event-store/src/cloud_gate.rs`, with tests. This document says what must be built.
+
+## 5.1 Principles
+
+1. Off by default. Each customer switches it on in writing.
+2. Metadata only: no video, pictures, names, camera names or free text.
+3. One way out: `arivien-gateway`. No other container is on that network.
+4. The cloud cannot start anything on site. It can propose a configuration, and the site
+   accepts it. High-risk changes need a person.
+5. The site works fully without it.
+6. Healthcare and strict retail: no cloud.
+
+## 5.2 Hybrid topology
+
+```mermaid
+flowchart LR
+  subgraph site["Site"]
+    alerts[("arivien/alerts/#")] --> gate{"arivien-gateway<br/>classification gate"}
+    gate -->|dropped and logged| log[("log")]
+    inbox["proposals inbox"] --> person([Person accepts])
+  end
+  subgraph cloud["Cloud control plane, per tenant"]
+    ingest["Telemetry ingest"] --> db[("Metadata")] --> dash["Fleet dashboard"]
+    reg["Model and config registry"]
+  end
+  gate -->|mTLS, metadata| ingest
+  gate -.->|site asks for proposals| reg
+  reg -.->|signed proposal| inbox
+```
+
+All connections start on the site. No port is opened for the cloud.
+
+## 5.3 Site gateway responsibilities and classification gate
+
+`arivien-gateway` (profile `cloud-gateway`, networks `arivien-core` and
+`arivien-cloud-egress`) will read `arivien/alerts/#`, call `cloud_gate::classify`, send
+the result, keep unsent records on disk, and collect signed proposals.
+
+The gate works in two steps:
+
+1. **Drop everything** when a forbidden field is present at any depth (`raw_payload`,
+   `snapshot`, `thumbnail`, `image`, `sub_label`, `plate`, `face`, `name` and others), or a
+   text is longer than 256 characters, because it could be a picture.
+2. **Keep only the allow-list:** `alert_id`, `trace_id`, `event_type`, `severity`,
+   `requires_human_approval`, `budget_exhausted`, `steps_used`, `created_at`,
+   `planner` and the three version fields.
+
+Camera, zone and summary do not leave, because customers put names in them. `alert_id`
+contains the Frigate id with its time, which is the same information as `created_at`.
+
+## 5.4 Cloud component table
+
+| Component | Job | Holds personal data |
+|---|---|---|
+| Telemetry ingest | Checks certificate and format, runs the gate a second time | No |
+| Metadata store | Alerts and health per tenant and site | No |
+| Fleet dashboard | Sites online, alerts per type, versions | User accounts |
+| Model and config registry | Signed models (ONNX), semantics, policies | No |
+| Identity | Users, roles, tenants | User accounts |
+| Keys | One key per tenant | No |
+| Audit log | Who looked, who proposed | User accounts |
+
+## 5.5 IaC layout and resources
+
+Terraform, not in this repository yet:
+
+```text
+infra/
+├── modules/{network,ingest,metadata,dashboard,registry,identity,kms}/
+└── environments/{staging,production}/
+```
+
+| Module | Resources |
+|---|---|
+| `network` | Private network, load balancer with mTLS |
+| `ingest` | Container service with 2 or more instances, queue |
+| `metadata` | PostgreSQL with row-level security, backups |
+| `dashboard` | Container service, web firewall |
+| `registry` | Object storage with versions, signing key |
+| `identity` | User pool with MFA, roles per tenant |
+| `kms` | One key per tenant, rotation each year |
+
+## 5.6 Cloud security
+
+- **mTLS:** one certificate per site, 90 days, can be withdrawn at once.
+- **Tenant isolation:** the tenant comes from the certificate, never from the message.
+  Row-level security in the database, and a test that tries to read another tenant.
+- **Keys:** one per tenant. Deleting the key makes the tenant's data unreadable.
+- **Residency:** one region per tenant, for India an Indian region. No copies elsewhere.
+- **People:** MFA for all, short access for support, everything in the audit log.
+
+## 5.7 Cost and operations controls
+
+- Budget with alerts at 50, 80 and 100 percent, per environment.
+- Limit of messages per site, then the gateway waits.
+- Metadata is deleted after 90 days unless the contract says otherwise.
+- Alarm when a site is silent for 15 minutes.
+- Prices are not given here: they depend on provider, region and number of sites.
+
+## 5.8 Setup steps
+
+To be followed when the parts exist. Each step has a check.
+
+1. Get written permission from the customer. Check: signed document for this site.
+2. Create the environment with `terraform apply`. Check: `terraform plan` shows no change.
+3. Create the tenant and its key. Check: the isolation test fails to read it from another
+   tenant.
+4. Issue the site certificate. Check: a connection without it is refused.
+5. Put the certificate into `certs/` on the site. Check: file rights.
+6. Start the profile `cloud-gateway`. Check: `make health`.
+7. Run the compliance checks in 5.10. Check: all pass.
+8. Trigger a test alert. Check: it appears in the dashboard without camera or zone.
+9. Disconnect the internet. Check: `make smoke` still passes on site.
+10. Withdraw the certificate. Check: nothing arrives any more. Then issue a new one.
+
+## 5.9 Explicit cloud non-goals
+
+- No video or pictures, not even for support or training.
+- No live view from outside.
+- No remote control of doors, cameras or tools.
+- No agent in the cloud that acts on a site.
+- No shared data between customers.
+
+## 5.10 Compliance checks
+
+| No. | Check | Expected | Today |
+|---|---|---|---|
+| 1 | Give the gate a payload with `raw_payload` | Dropped | Tested: `private_data_drops_the_whole_payload` |
+| 2 | With a picture field at any depth | Dropped | Tested, same test |
+| 3 | With a person's name in `sub_label` | Dropped | Tested, same test |
+| 4 | With a long text that could be a picture | Dropped | Tested, same test |
+| 5 | With camera and summary | Both removed | Tested: `only_listed_fields_leave` |
+| 6 | Try the internet from `arivien-core` | No connection | The network is `internal` |
+| 7 | Record the gateway's traffic for a day | Only allow-listed fields | When the gateway exists |
+| 8 | Search the cloud store for forbidden fields | Nothing | When the cloud exists |
