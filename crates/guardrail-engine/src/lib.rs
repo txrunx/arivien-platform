@@ -40,7 +40,7 @@ pub fn apply_shapes(g: &mut GuardedEvent, report: Result<ShaclReport, String>) {
     };
     g.decision.rules.push(rule("semantic_shapes", passed, detail));
     if !passed {
-        let earlier = Some(g.decision.reason.clone()).filter(|_| g.decision.decision != Pass);
+        let earlier = (g.decision.decision != Pass).then(|| g.decision.reason.clone());
         g.decision.reason = earlier.into_iter().chain(["semantic_shapes".into()]).collect::<Vec<_>>().join(", ");
         if g.decision.decision == Pass {
             g.decision.decision = Hold;
