@@ -2,15 +2,30 @@
 //! While this service is down the broker keeps its messages: nothing passes by.
 
 use event_store::semantics::Semantics;
+use event_store::gates::{event_ld, Gates, ShaclReport};
 use event_store::{bus::Bus, env, now, tag, telemetry, NormalizedEvent, Store, TOPIC_GUARDED, TOPIC_NORMALIZED};
-use guardrail_engine::{guard, hold_unstored};
-use serde_json::json;
+use guardrail_engine::{apply_shapes, guard, hold_unstored};
+use serde_json::{json, Value};
 use std::time::Duration;
 
 const SERVICE: &str = "arivien-guardrails";
 
+/// Three tries: a validator that restarts must not cost an alarm. Then the event is held.
+fn validate(gates: &Gates, data: &Value) -> Result<ShaclReport, String> {
+    let mut last = String::new();
+    for _ in 0..3 {
+        match gates.validate(data) {
+            Ok(r) => return Ok(r),
+            Err(e) => last = e,
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err(last)
+}
+
 fn main() {
     let store = Store::open(env("DB_PATH", "/data/arivien.db")).expect("event store");
+    let gates = Gates::from_env();
     let dir = env("SEMANTICS_DIR", "/semantics");
     telemetry::log(SERVICE, "info", "starting", json!({}));
     telemetry::serve_metrics();
@@ -28,7 +43,13 @@ fn main() {
                 // instead of being judged with old rules.
                 let semantics = Semantics::load(&dir);
                 let mut g = guard(&event, semantics.as_ref().map_err(String::as_str));
-                if let Err(error) = store.save_decision(&event, &g.decision) {
+                let concept = semantics.as_ref().ok().and_then(|s| s.glossary.resolve(&event.label));
+                let data = event_ld(&g.event, concept);
+                let report = validate(&gates, &data);
+                let stored = report.as_ref().ok().map(|r| store.save_shacl(&event.key(), "event", &data, r)).transpose();
+                apply_shapes(&mut g, report);
+                let stored = stored.map(|id| g.decision.shacl_report_id = id);
+                if let Err(error) = stored.and_then(|()| store.save_decision(&event, &g.decision)) {
                     telemetry::add("arivien_store_errors_total", "service", SERVICE, 1.0);
                     hold_unstored(&mut g, &error.to_string());
                 }

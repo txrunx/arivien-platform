@@ -1,0 +1,4 @@
+# The local site, under the name that some instructions use. It adds nothing: everything is
+# in docker-compose.yml, so there is one truth.
+#   docker compose -f compose.local.yml --profile core up -d
+include: [docker-compose.yml]

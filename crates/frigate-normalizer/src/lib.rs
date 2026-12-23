@@ -98,7 +98,7 @@ impl Normalizer {
 /// (long enough and a good score); at the end the best explanation is emitted, so
 /// that every object leaves a record.
 fn emit(semantics: &Semantics, id: &str, t: &mut Track, duration_s: f64, ended: bool) -> Option<NormalizedEvent> {
-    let m = semantics.classify(&t.label, &t.zones, duration_s);
+    let m = semantics.classify(&t.label, &t.zones, duration_s, t.started_at + duration_s);
     let certain = m.reached && t.score.is_some_and(|s| s >= semantics.min_score(m.event_type));
     if !(certain || ended && t.emitted.is_empty()) || !t.emitted.insert(m.event_type) {
         return None;

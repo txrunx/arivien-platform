@@ -1,5 +1,17 @@
 # Arivien Platform: local setup
 
+**Covers:** installing, setting up, testing and repairing one site. **Does not cover:** why it is built
+this way ([01-architecture.md](01-architecture.md)). The sizes in 4.1 are estimates, not
+measurements, and no real camera has been connected yet.
+
+**Contents:** [4.1 Hardware sizing by camera count](#41-hardware-sizing-by-camera-count) · [4.2 OS and base packages](#42-os-and-base-packages) · [4.3 Complete Compose file with profiles](#43-complete-compose-file-with-profiles) · [4.4 Frigate config essentials](#44-frigate-config-essentials) · [4.5 .env.example](#45-envexample) · [4.6 Secrets provisioning](#46-secrets-provisioning) · [4.7 Security hardening checklist](#47-security-hardening-checklist) · [4.8 Semantics and policies](#48-semantics-and-policies) · [4.9 Golden-set and regression](#49-golden-set-and-regression) · [4.10 Smoke tests](#410-smoke-tests) · [4.11 Backup/restore](#411-backuprestore) · [4.12 Troubleshooting table](#412-troubleshooting-table) · [4.13 Make target reference](#413-make-target-reference)
+
+| You are | Read |
+|---|---|
+| Installer | all, in this order |
+| Engineer | 4.3, 4.8 to 4.10, 4.13 |
+| Security reviewer | 4.6, 4.7, 4.11 |
+
 ## 4.1 Hardware sizing by camera count
 
 Starting points for planning. They were **not measured** with this version: measure on
@@ -29,7 +41,7 @@ group have full control of the computer, so choose them with care.
 ## 4.3 Complete Compose file with profiles
 
 There is one file: [`docker-compose.yml`](../docker-compose.yml) in the root of the
-repository. A second copy as `compose.local.yml` would soon differ, so there is none.
+repository. `compose.local.yml` only includes it.
 
 | You want | Command |
 |---|---|
@@ -40,14 +52,14 @@ repository. A second copy as `compose.local.yml` would soon differ, so there is 
 
 | Profile | Services |
 |---|---|
-| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-console`, `arivien-notifier`, `arivien-store`, `caddy` |
+| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-console`, `arivien-notifier`, `arivien-semantic-validator`, `opa`, `arivien-rag`, `arivien-rag-indexer`, `arivien-store`, `caddy` |
 | `frigate` | `frigate` |
 | `obs` | `otel-collector`, `prometheus`, `grafana` |
 | `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub` |
 
 | Address | Shows | Login |
 |---|---|---|
-| `https://localhost:8443` | Approval screen | `admin` and those made with `make user` |
+| `https://localhost:8443` | Approval screen, tab "Ask" | `admin` and those made with `make user` |
 | `https://localhost:8444` | Frigate | Its own |
 | `https://localhost:8445` | Dashboards | Same as the approval screen |
 
@@ -73,18 +85,24 @@ Frigate opens at `https://localhost:8444` with its own login. Its first password
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
-| `ARIVIEN_VERSION` | `0.2.0` | Image version |
+| `ARIVIEN_VERSION` | `0.4.0` | Image version |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
-| `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 4, 4000, 0.05, 20 | Budgets for one event |
+| `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 8, 4000, 0.05, 20 | Budgets for one event |
 | `PHONE_FOR` | `pending` | `all` also sends information |
 | `PHONE_DETAILS` | `off` | `on` adds zone, camera and duration to the message |
 | `ARIVIEN_URL` | empty | Address that opens when you tap the message |
 | `REMIND_AFTER_S` | `300` | One reminder without an answer. `0` = never |
+| `RETAIN_DAYS` | `0` | Events, decisions, alerts and answers older than this are deleted. `0` = never |
+| `RAW_RETAIN_DAYS` | `30` | The same for raw camera messages |
+| `RAG_INDEX_EVERY_S` | `10` | Seconds between two looks for new entries |
+| `RAG_KEEP_QUESTIONS_DAYS` | `30` | How long questions are kept |
+| `MOCK_PAUSE_S` | `20` | Pretend camera: seconds between two rounds |
 | `BACKUP_EVERY_S`, `BACKUP_KEEP` | 86400, 14 | Backup rhythm and number |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | `make up-full` sets it |
 | `EDGE_BIND` | `127.0.0.1` | `0.0.0.0` opens the dashboards to the network |
 | `FRIGATE_SHM` | `256mb` | About 64 MB per 1080p camera |
+| `FRIGATE_MEMORY` | `4g` | Most memory for Frigate |
 
 ## 4.6 Secrets provisioning
 
@@ -134,6 +152,8 @@ Done by this repository:
 - [x] The networks `arivien-core` and `arivien-obs` have no way to the internet.
 - [x] The service with internet has no database. The approval screen has no internet.
 - [x] Raw camera messages are on a volume of their own.
+- [x] OPA answers questions only. Nobody can change a rule while it runs.
+- [x] Each service has a memory limit.
 
 To do on each customer site:
 
@@ -148,16 +168,34 @@ To do on each customer site:
 ## 4.8 Semantics and policies
 
 1. Change a file in `semantics/`, and **raise its `version`**.
-2. `make semantics-validate` and `make test-golden`.
-3. `docker compose --profile core restart arivien-normalizer`
+2. A new zone goes into three files: `zones.yaml` (class, hours), `kg.rdf.ttl` (where it is) and
+   `glossary.ttl` (other words for it). Then `make kg-infer`.
+3. `make semantics-validate shacl-check test-golden rag-eval`. Files that disagree are refused.
+4. `docker compose --profile core restart arivien-normalizer arivien-semantic-validator arivien-harness arivien-rag-indexer arivien-rag`
 
 The guardrails read the files for each event, the normalizer only at its start. Until step
-3 they can differ. Each alert carries the version that the guardrails used.
+4 they can differ. Each alert carries the version that the guardrails used.
 
 `policies/policy.json` lists tools with their risk, and events that always need a person.
-Check with `make policy-check`. It takes effect with the next event.
+Check with `make policy-check`, then `docker compose --profile core restart opa`. When the file and the
+running OPA differ, the stricter answer counts.
 
-Zones have no opening hours yet: a `restricted` zone is restricted all day.
+**Opening hours:** in `zones.yaml`, in the time zone of the site:
+
+```yaml
+timezone: Asia/Kolkata
+closed_on: ["2027-01-26"]
+zones:
+  shop_floor: { class: restricted, open: ["mon-sat 09:00-21:00"] }
+```
+
+Inside these hours a person there is normal. A `restricted` zone without `open` is always closed.
+
+### Documents for questions
+
+Put `.md` files into `site-docs/<site>/`, see [site-docs/README.md](../site-docs/README.md). The files
+in `site-docs/main` are examples: replace them. They are found after ten seconds, or at once with
+`make rag-index`.
 
 ## 4.9 Golden-set and regression
 
@@ -165,13 +203,16 @@ Zones have no opening hours yet: a `restricted` zone is restricted all day.
 `semantics/` or the code. How to add a case: [03-system-design.md](03-system-design.md),
 section 3.15.
 
+`make rag-eval` does the same for questions, `make shacl-check` for the shapes. See
+[06-rag.md](06-rag.md#9-evaluation).
+
 ## 4.10 Smoke tests
 
 ```bash
 make up-core      # build and start
 make health       # waits until everything is healthy
 make smoke        # a pretend person must lead to an alert
-make acceptance   # dog, stopped guardrails, budget, broker rights, phone, answers
+make acceptance   # 41 checks: rules, shapes, questions, broken services, phone, answers
 ```
 
 `make acceptance` stops and restarts services for a moment. Do not run it on a site that
@@ -180,9 +221,9 @@ is in use.
 ## 4.11 Backup/restore
 
 - A backup is made when the last one is older than a day, inside the volume `backup`. It holds
-  both databases, `semantics/`, `policies/` and `configs/`. Each copy is checked.
+  both databases, `semantics/`, `policies/`, `configs/` and `site-docs/`. Each copy is checked.
 - **It holds raw camera messages, which can contain names.** Protect it.
-- Not included: video, `secrets/`, `certs/`, `.env`, Prometheus and Grafana data.
+- Not included: the index for questions, which is built again after a restore, video, `secrets/`, `certs/`, `.env`, Prometheus and Grafana data.
 
 ```bash
 make backup                         # one now
@@ -206,6 +247,9 @@ docker cp "$(docker compose --profile core ps -q arivien-store)":/backup ./backu
 | No event at all | Camera off, or no zone in Frigate | Frigate at port 8444 |
 | "Phone messages do not arrive" on the screen | Internet, topic or token | `make phone-test` shows the reason |
 | 502 in the browser | `obs` or `frigate` is not running | `make up-full` |
+| "... could not be judged" on the screen | Events are held | `make trace EVENT=...` shows the reason |
+| `arivien-semantic-validator` restarts | Files in `semantics/` or `policies/` disagree | Its log names both places |
+| "The question service does not answer" | `arivien-rag` is down or its index is old | [06-rag.md](06-rag.md#11-failure-modes-and-operations) |
 | `arivien-store` unhealthy | The last backup failed | `docker compose --profile core logs arivien-store` |
 
 ```bash
@@ -229,5 +273,11 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `audit` | Checks the signatures of all answers |
 | `backup`, `restore` | See 4.11 |
 | `policy-check` | Checks and tests the Rego policies |
-| `semantics-validate` | Checks the YAML files |
-| `ci` | Tests, policies, Compose file, images |
+| `semantics-validate` | Checks YAML files and glossary |
+| `shacl-check` | Checks ontology, graph and shapes with 25 cases, prints the times |
+| `kg-infer` | Writes `semantics/kg.inferred.ttl` again |
+| `trace EVENT=id` | How one event was understood and handled |
+| `rag-index` | Builds the index for questions anew |
+| `rag-eval`, `rag-eval-report` | Measures the answers, also for Prometheus |
+| `lint`, `dependency-audit` | Need `clippy` and `cargo-audit` |
+| `ci` | Everything that needs no running site |

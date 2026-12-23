@@ -1,0 +1,12 @@
+Copyright (c) 2026 the owners of Arivien. All rights reserved.
+
+This software and its documents are proprietary. The source code can be read here, but
+that gives no right to use, copy, change, publish, distribute or sell it, or parts of it,
+without written permission from the owners.
+
+The software is provided "as is", without warranty of any kind. It is not a safety device,
+not an alarm system certified for insurance, and not a medical device. The owners are not
+liable for damage that comes from its use.
+
+Libraries and container images that are used here keep their own licences: see Cargo.lock
+and docker-compose.yml.

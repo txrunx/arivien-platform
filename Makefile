@@ -9,7 +9,7 @@ RUST  := rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e16
 CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v arivien-cargo:/usr/local/cargo/registry -v arivien-target:/target -e CARGO_TARGET_DIR=/target -w /src $(RUST) cargo)
 export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
-.PHONY: phone phone-test user audit secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate ci
+.PHONY: phone phone-test user audit secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace rag-index rag-eval rag-eval-report lint dependency-audit ci
 
 secrets:
 	sh scripts/init-secrets.sh
@@ -50,7 +50,7 @@ restore:
 ifndef FROM
 	$(CORE) exec -T arivien-store sh /scripts/backup.sh list
 else
-	$(CORE) stop arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-store
+	$(CORE) stop arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-rag arivien-rag-indexer arivien-store
 	$(CORE) run --rm -T --no-deps arivien-store sh /scripts/backup.sh restore $(FROM); result=$$?; $(CORE) up -d; exit $$result
 endif
 policy-check:
@@ -58,6 +58,31 @@ policy-check:
 	docker run --rm --network none -v "$(CURDIR)/policies":/policies:ro $(OPA) test /policies -v
 semantics-validate:
 	$(CORE) run --rm -T --no-deps arivien-normalizer /usr/local/bin/arivien-normalizer --check-semantics
+# Ontology, site graph and shapes load, agree with zones.yaml, and judge 25 cases right
+shacl-check:
+	$(CORE) run --rm -T --no-deps -v "$(CURDIR)/tests":/tests:ro arivien-semantic-validator /usr/local/bin/arivien-semantic-validator --check /tests/golden-set/semantics.jsonl
+# Writes semantics/kg.inferred.ttl again after a change of ontology or site graph
+kg-infer:
+	$(CORE) run --rm -T --no-deps arivien-semantic-validator /usr/local/bin/arivien-semantic-validator --infer > semantics/kg.inferred.part && mv semantics/kg.inferred.part semantics/kg.inferred.ttl
+# make trace EVENT=1766400000.1-abc      word, class, graph, checks, agent, answer
+trace:
+	$(CORE) exec -T arivien-console /usr/local/bin/arivien-console --trace "$(EVENT)"
+# Builds the index for questions anew
+rag-index:
+	sh scripts/rag-index.sh
+# Labelled questions: fails below the limits
+rag-eval:
+	sh scripts/rag-eval.sh
+# The same, and the numbers go to Prometheus
+rag-eval-report:
+	sh scripts/rag-eval.sh --publish
+lint:
+	$(CARGO) clippy --release --locked --all-targets -- -D warnings
+# Known security problems in libraries. Needs: cargo install cargo-audit
+dependency-audit:
+	$(CARGO) audit
+# Everything that needs no running stack. The rest: up-core health smoke acceptance
 ci: test policy-check
 	docker compose --profile '*' config -q
 	$(CORE) build
+	$(MAKE) semantics-validate shacl-check rag-eval

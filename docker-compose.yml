@@ -3,7 +3,7 @@
 #   core + frigate + obs                         the full site (make up-full)
 #   dev                                          pretend camera and a listener
 # Reserved for later versions, not here yet: agent (hermes, minicpm), knowledge
-# (arivien-kg, arivien-vector, opa), cloud-gateway (arivien-gateway). See README.
+# (arivien-kg, arivien-vector), cloud-gateway (arivien-gateway). See docs/00-coverage.md.
 
 name: arivien
 
@@ -14,6 +14,8 @@ x-service: &service
   tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m               # a service that leaks must not take the others with it
+  pids_limit: 200
   logging: &logging
     driver: json-file
     options: { max-size: "10m", max-file: "5" }
@@ -24,7 +26,7 @@ x-rust-env: &rust-env
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 x-build-args: &build-args
-  VERSION: ${ARIVIEN_VERSION:-0.2.0}
+  VERSION: ${ARIVIEN_VERSION:-0.4.0}
   COMMIT: ${ARIVIEN_COMMIT:-unknown}
 
 services:
@@ -50,7 +52,7 @@ services:
   arivien-normalizer:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.4.0}
     build: { context: ., dockerfile: crates/frigate-normalizer/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -59,18 +61,46 @@ services:
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_normalizer
       MIN_DURATION_S: ${MIN_DURATION_S:-}
       TRACK_TIMEOUT_S: ${TRACK_TIMEOUT_S:-300}
+      RETAIN_DAYS: ${RETAIN_DAYS:-0}
+      RAW_RETAIN_DAYS: ${RAW_RETAIN_DAYS:-30}
     volumes:
       - ./semantics:/semantics:ro
       - arivien-store:/data
       - arivien-raw:/raw            # raw camera messages: only here and in the backup
     secrets: [mqtt_normalizer]
 
+  # Does it make sense? Ontology, glossary and shapes. Without it everything is held.
+  arivien-semantic-validator:
+    <<: *service
+    profiles: [core]
+    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.4.0}
+    build: { context: ., dockerfile: crates/semantic-validator/Dockerfile, args: *build-args }
+    networks: [arivien-core, arivien-obs]
+    volumes:
+      - ./semantics:/semantics:ro
+      - ./policies:/policies:ro
+
+  # Is it allowed? Answers questions only: system_authz.rego refuses every change.
+  opa:
+    <<: *service
+    profiles: [core]
+    image: openpolicyagent/opa:1.23.3-static@sha256:897ef5d4b6620fdefbf24cc2bcb82d1fddc66d0f89235f4ca723710b722323a2
+    user: "10001:10001"
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--authorization=basic", "--disable-telemetry", "--log-level=error", "--ignore=*_test.rego", "/policies"]
+    networks: [arivien-core]
+    volumes: ["./policies:/policies:ro"]
+    healthcheck:
+      test: ["CMD", "/opa", "eval", "--fail", "http.send({\"method\": \"get\", \"url\": \"http://127.0.0.1:8181/health\"}).status_code == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   arivien-guardrails:
     <<: *service
     profiles: [core]
-    image: arivien/guardrails:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/guardrails:${ARIVIEN_VERSION:-0.4.0}
     build: { context: ., dockerfile: crates/guardrail-engine/Dockerfile, args: *build-args }
-    depends_on: { mosquitto: { condition: service_healthy } }
+    depends_on: { mosquitto: { condition: service_healthy }, arivien-semantic-validator: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
     environment:
       <<: *rust-env
@@ -84,14 +114,17 @@ services:
   arivien-harness:
     <<: *service
     profiles: [core]
-    image: arivien/harness:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/harness:${ARIVIEN_VERSION:-0.4.0}
     build: { context: ., dockerfile: crates/harness/Dockerfile, args: *build-args }
-    depends_on: { mosquitto: { condition: service_healthy } }
+    depends_on:
+      mosquitto: { condition: service_healthy }
+      arivien-semantic-validator: { condition: service_healthy }
+      opa: { condition: service_healthy }
     networks: [arivien-core, arivien-obs]
     environment:
       <<: *rust-env
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_harness
-      HARNESS_MAX_STEPS: ${HARNESS_MAX_STEPS:-4}
+      HARNESS_MAX_STEPS: ${HARNESS_MAX_STEPS:-8}
       HARNESS_MAX_TOKENS: ${HARNESS_MAX_TOKENS:-4000}
       HARNESS_MAX_COST_USD: ${HARNESS_MAX_COST_USD:-0.05}
       HARNESS_MAX_SECONDS: ${HARNESS_MAX_SECONDS:-20}
@@ -100,11 +133,53 @@ services:
       - arivien-store:/data
     secrets: [mqtt_harness]
 
+  # Ask your cameras. It answers from the index and sees neither the event store nor the
+  # internet. A question about another site is refused by OPA.
+  arivien-rag:
+    <<: *service
+    profiles: [core]
+    image: arivien/rag:${ARIVIEN_VERSION:-0.4.0}
+    build: { context: ., dockerfile: crates/rag/Dockerfile, args: *build-args }
+    depends_on: { opa: { condition: service_healthy }, arivien-rag-indexer: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs]
+    mem_limit: 512m
+    environment: *rust-env
+    volumes:
+      - ./semantics:/semantics:ro
+      - ./policies:/policies:ro
+      - rag-index:/index
+
+  # Builds the index from events that passed the guardrails and from ./site-docs.
+  arivien-rag-indexer:
+    <<: *service
+    profiles: [core]
+    image: arivien/rag:${ARIVIEN_VERSION:-0.4.0}
+    command: ["/usr/local/bin/arivien-rag-indexer"]
+    depends_on: { arivien-guardrails: { condition: service_healthy } }
+    networks: [arivien-obs]
+    mem_limit: 512m
+    environment:
+      <<: *rust-env
+      RAG_INDEX_EVERY_S: ${RAG_INDEX_EVERY_S:-10}
+      RAG_KEEP_QUESTIONS_DAYS: ${RAG_KEEP_QUESTIONS_DAYS:-30}
+    volumes:
+      - ./semantics:/semantics:ro
+      - ./policies:/policies:ro
+      - ./site-docs:/site-docs:ro
+      - arivien-store:/data
+      - rag-index:/index
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f '^/usr/local/bin/arivien-rag-indexer' >/dev/null && test -n \"$$(find /tmp/alive -mmin -3 2>/dev/null)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
   # The approval screen. Reached only through Caddy, which checks the login.
   arivien-console:
     <<: *service
     profiles: [core]
-    image: arivien/console:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/console:${ARIVIEN_VERSION:-0.4.0}
     build: { context: ., dockerfile: crates/console/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-front, arivien-obs]
@@ -120,7 +195,7 @@ services:
   arivien-notifier:
     <<: *service
     profiles: [core]
-    image: arivien/notifier:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/notifier:${ARIVIEN_VERSION:-0.4.0}
     build: { context: ., dockerfile: crates/notifier/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
@@ -136,7 +211,7 @@ services:
   arivien-store:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.2.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.4.0}
     depends_on: { arivien-normalizer: { condition: service_healthy } }
     network_mode: none
     command: ["sh", "/scripts/backup.sh", "loop"]
@@ -149,8 +224,10 @@ services:
       - ./semantics:/site/semantics:ro
       - ./policies:/site/policies:ro
       - ./configs:/site/configs:ro
+      - ./site-docs:/site/site-docs:ro
       - arivien-store:/data
       - arivien-raw:/raw
+      - rag-index:/index
       - backup:/backup
     healthcheck:
       test: ["CMD-SHELL", "sqlite3 /data/arivien.db 'SELECT 1 FROM events LIMIT 1' >/dev/null && test ! -e /backup/FAILED"]
@@ -164,6 +241,7 @@ services:
     profiles: [frigate]
     image: ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b
     restart: unless-stopped
+    mem_limit: ${FRIGATE_MEMORY:-4g}
     stop_grace_period: 30s
     shm_size: ${FRIGATE_SHM:-256mb}     # about 64 MB for each 1080p camera
     depends_on: { mosquitto: { condition: service_healthy } }
@@ -188,6 +266,7 @@ services:
   # ---- obs ------------------------------------------------------------------
   otel-collector:
     <<: *service
+    mem_limit: 256m
     profiles: [obs]
     image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     command: ["--config=/etc/otel/config.yaml"]
@@ -203,6 +282,7 @@ services:
 
   prometheus:
     <<: *service
+    mem_limit: 1g
     profiles: [obs]
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=30d"]
@@ -216,6 +296,7 @@ services:
 
   grafana:
     <<: *service
+    mem_limit: 768m
     profiles: [obs]
     image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     depends_on: { prometheus: { condition: service_healthy } }
@@ -272,6 +353,7 @@ services:
     user: "1883:1883"
     entrypoint: ["sh", "/scripts/mock-camera.sh"]
     command: ["loop"]
+    environment: { MOCK_PAUSE_S: "${MOCK_PAUSE_S:-20}" }   # seconds between two rounds
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core]
     volumes: ["./scripts:/scripts:ro"]
@@ -307,6 +389,7 @@ volumes:
   mqtt-data:
   arivien-store:
   arivien-raw:
+  rag-index:
   prometheus-data:
   grafana-data:
   backup:

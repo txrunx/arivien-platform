@@ -1,9 +1,18 @@
 # Arivien Platform: cloud setup
 
-**Design for a later version.** There is no Arivien cloud to set up yet. What exists today is
-the classification gate, in `crates/event-store/src/cloud_gate.rs`, with tests. The only
-service that sends anything out is `arivien-notifier`, for phone messages, and only after
-somebody connected a phone. It uses this gate. This document says what must be built.
+**Covers:** the design of a later, optional cloud. **There is no Arivien cloud to set up yet**, and
+[`compose.cloud-gateway.yml`](../compose.cloud-gateway.yml) is only a marked place for it. What exists
+is the classification gate in `crates/event-store/src/cloud_gate.rs`, with tests. The only service
+that sends anything out is `arivien-notifier`, for phone messages, after somebody connected a phone.
+It uses this gate. Status: [ledger](00-coverage.md#ps-production-system).
+
+**Contents:** [5.1 Principles](#51-principles) · [5.2 Hybrid topology](#52-hybrid-topology) · [5.3 Site gateway responsibilities and classification gate](#53-site-gateway-responsibilities-and-classification-gate) · [5.4 Cloud component table](#54-cloud-component-table) · [5.5 IaC layout and resources](#55-iac-layout-and-resources) · [5.6 Cloud security](#56-cloud-security) · [5.7 Cost and operations controls](#57-cost-and-operations-controls) · [5.8 Setup steps](#58-setup-steps) · [5.9 Explicit cloud non-goals](#59-explicit-cloud-non-goals) · [5.10 Compliance checks](#510-compliance-checks)
+
+| You are | Read |
+|---|---|
+| Installer | 5.1, nothing else to do today |
+| Engineer | 5.2 to 5.5 |
+| Security reviewer | 5.1, 5.3, 5.6, 5.10 |
 
 ## 5.1 Principles
 
@@ -15,6 +24,8 @@ somebody connected a phone. It uses this gate. This document says what must be b
    accepts it. High-risk changes need a person.
 5. The site works fully without it.
 6. Healthcare and strict retail: no cloud.
+7. Questions, answers, site documents, the index and its vectors never leave the site. The cloud
+   may get three numbers only: how many questions, how many without an answer, age of the index.
 
 ## 5.2 Hybrid topology
 
@@ -68,7 +79,8 @@ contains the Frigate id with its time, which is the same information as `created
 
 ## 5.5 IaC layout and resources
 
-Terraform, not in this repository yet:
+A skeleton is in [`infra/`](../infra/README.md). It creates nothing: `terraform plan` stops with a
+message. It was not run, because Terraform is not installed here.
 
 ```text
 infra/

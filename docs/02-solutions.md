@@ -1,17 +1,30 @@
 # Arivien Platform: solutions
 
+**Covers:** what Arivien does for a business, and what it must not do. **Does not cover:** how it is
+built. Everything called "works" was tested with a pretend camera, not on a customer site.
+
+**Contents:** [2.1 Solution statement](#21-solution-statement) · [2.2 Capability matrix with autonomy levels](#22-capability-matrix-with-autonomy-levels) · [2.3 Per-vertical use cases](#23-per-vertical-use-cases) · [2.4 Explicit non-goals v1](#24-explicit-non-goals-v1) · [2.5 Operating model for SMB](#25-operating-model-for-smb) · [2.6 Autonomy/approval model](#26-autonomyapproval-model) · [2.7 Customer-facing deployment tiers](#27-customer-facing-deployment-tiers)
+
+| You are | Read |
+|---|---|
+| Owner or seller | 2.1 to 2.4 |
+| Installer | 2.3, 2.5 |
+| Security reviewer | 2.4, 2.6 |
+
 ## 2.1 Solution statement
 
 Cameras record everything and tell you nothing. Arivien watches the zones that matter,
 ignores what does not, and sends a short alert that says what happened, where, for how
 long, and why you got it. A person decides everything that matters. Video stays on site.
 
-Version 0.2 covers the way from camera message to a person's answer. It is **not ready for
+You can also ask: "What happened last night?" The answer names its sources.
+
+Version 0.4 covers the way from camera message to a person's answer. It is **not ready for
 customers yet**: see 2.4.
 
 ## 2.2 Capability matrix with autonomy levels
 
-| Capability | Autonomy | v0.2 |
+| Capability | Autonomy | v0.4 |
 |---|---|---|
 | Ignore animals, short visits and weak detections | Automate | Works |
 | Alert for people in restricted zones | Augment: a person decides | Works |
@@ -22,7 +35,10 @@ customers yet**: see 2.4.
 | Tell a person on the phone, remind when nobody answers | Automate | Works |
 | Answer an alert: real or false alarm | Human-Only | Works |
 | Describe the scene in words | Augment | **Later**, MiniCPM-V |
-| Connect events, answer questions | Augment | **Later**, Hermes |
+| Answer questions about events and site rules, with sources | Automate | Works, with stored sentences |
+| Know the opening hours of a zone | Automate | Works |
+| Explain why an alert came | Automate | Works, "How this was decided" |
+| Connect events, write in own words | Augment | **Later**, Hermes |
 | Create a ticket | Augment: after approval | **Later** |
 | Open doors, delete video, accuse a person | Human-Only | Denied |
 
@@ -38,8 +54,24 @@ customers yet**: see 2.4.
 | Factory | Person in a machine zone | `unauthorized_presence` | Zone class `restricted`. **Not a safety device** |
 | Home | Somebody stays at the door | `loitering` | Zone class `public` |
 
-Restricted zones are restricted all day: opening hours are not built yet. The detector
-knows people, vehicles and animals. Uniforms, helmets and goods need other models.
+A zone can have opening hours: people inside them are normal, outside them they are an alert.
+The detector knows people, vehicles and animals. Uniforms, helmets and goods need other models.
+
+### Ask your cameras
+
+| Sector | Question | Source of the answer | Privacy |
+|---|---|---|---|
+| Retail | "Any intruder this week?" | Events | No names, no faces |
+| Retail | "Who can enter after closing?" | Your document | Do not write names or codes into it |
+| Warehouse | "How many trucks waited at the dock yesterday?" | Events | No number plates |
+| Warehouse | "What happened next to the stock room?" | Events and the site plan | - |
+| Healthcare | "Was somebody in the medicine store last night?" | Events | Nothing leaves the site |
+| Factory | "What should I do when an alert comes?" | Your document | - |
+| Home | "Was somebody at the entrance yesterday evening?" | Events | - |
+
+Each answer shows where it comes from. When nothing fits, it says "I do not know". Dogs, short
+visits and other ignored events cannot be asked for. How it works and how good it is:
+[06-rag.md](06-rag.md).
 
 ## 2.4 Explicit non-goals v1
 
@@ -49,8 +81,8 @@ knows people, vehicles and animals. Uniforms, helmets and goods need other model
 - No cloud video.
 - No promise of accuracy before a test on site.
 
-Missing in v0.2 before a customer can use it: opening hours, redacted pictures in the
-alert, and a test with real cameras.
+Missing before a customer can use it: a test with real cameras, and redacted pictures in the
+alert. The whole list: [00-coverage.md](00-coverage.md).
 
 ## 2.5 Operating model for SMB
 

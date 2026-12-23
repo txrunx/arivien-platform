@@ -1,0 +1,13 @@
+{"id": "e01", "event_type": "unauthorized_presence", "label": "person", "zone": "stock_room", "camera": "dock", "start": "2026-12-23T02:14", "duration_s": 9, "alert": "pending", "verdict": null}
+{"id": "e02", "event_type": "unauthorized_presence", "label": "person", "zone": "after_hours", "camera": "gate", "start": "2026-12-22T23:40", "duration_s": 12, "alert": "pending", "verdict": "approved"}
+{"id": "e03", "event_type": "vehicle_dwell", "label": "truck", "zone": "loading_dock", "camera": "dock", "start": "2026-12-22T09:30", "duration_s": 40, "alert": "notify", "verdict": null}
+{"id": "e04", "event_type": "vehicle_dwell", "label": "truck", "zone": "loading_dock", "camera": "dock", "start": "2026-12-22T14:05", "duration_s": 35, "alert": "notify", "verdict": null}
+{"id": "e05", "event_type": "loitering", "label": "person", "zone": "entrance", "camera": "gate", "start": "2026-12-22T19:20", "duration_s": 130, "alert": "notify", "verdict": null}
+{"id": "e06", "event_type": "potential_concealment", "label": "person", "zone": "high_value_aisle", "camera": "aisle", "start": "2026-12-21T16:45", "duration_s": 50, "alert": "pending", "verdict": "rejected"}
+{"id": "e07", "event_type": "unauthorized_presence", "label": "person", "zone": "shop_floor", "camera": "aisle", "start": "2026-12-20T12:00", "duration_s": 15, "alert": "pending", "verdict": null}
+{"id": "e08", "event_type": "vehicle_dwell", "label": "bus", "zone": "loading_dock", "camera": "dock", "start": "2026-12-19T08:10", "duration_s": 60, "alert": "notify", "verdict": null}
+{"id": "e09", "event_type": "vehicle_dwell", "label": "car", "zone": "loading_dock", "camera": "dock", "start": "2026-12-23T01:05", "duration_s": 33, "alert": "notify", "verdict": null}
+{"id": "e10", "event_type": "loitering", "label": "person", "zone": "loading_dock", "camera": "dock", "start": "2026-12-23T00:25", "duration_s": 125, "alert": "notify", "verdict": null}
+{"id": "e12", "event_type": "unauthorized_presence", "label": "person", "zone": "stock_room", "camera": "dock", "start": "2026-12-15T03:00", "duration_s": 20, "alert": "pending", "verdict": "rejected"}
+{"id": "x01", "event_type": "person_presence", "label": "dog", "zone": "entrance", "camera": "gate", "start": "2026-12-22T22:00", "duration_s": 20, "alert": null, "verdict": null}
+{"id": "b01", "event_type": "unauthorized_presence", "label": "person", "zone": "stock_room", "camera": "b1", "start": "2026-12-22T22:00", "duration_s": 20, "alert": "pending", "verdict": null}

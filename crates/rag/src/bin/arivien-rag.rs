@@ -1,0 +1,81 @@
+//! arivien-rag: POST /query (answer with sources), POST /search (sources only), GET /health.
+//! It sees the index only: no event store, no internet.
+
+use event_store::{env, gates::Gates, now, semantics::Semantics, telemetry, web};
+use rag::{index::Index, text::HashEmbedder, Config, Engine, RagQuery};
+use semantic_validator::Validator;
+use serde_json::{json, Value};
+
+const SERVICE: &str = "arivien-rag";
+/// The indexer looks every ten seconds. After this long it must have stopped.
+const TOO_OLD_S: f64 = 180.0;
+
+fn main() {
+    let address = env("RAG_ADDR", "0.0.0.0:8080");
+    web::health_command(&address);
+    let load = || {
+        let dir = env("SEMANTICS_DIR", "/semantics");
+        let config = Config::load(format!("{dir}/rag"))?;
+        Ok::<_, String>((Semantics::load(&dir)?, Validator::load(&dir, env("POLICIES_DIR", "/policies"))?, config))
+    };
+    let (semantics, validator, config) = load().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1)
+    });
+    let gates = Gates::from_env();
+    telemetry::log(SERVICE, "info", "starting", json!({"version": config.version, "site": semantics.site()}));
+    telemetry::serve_metrics();
+    web::serve(&address, 3, || {
+        let index = Index::open(env("INDEX_PATH", "/index/rag.db")).expect("index");
+        let (semantics, validator, config, gates) = (&semantics, &validator, &config, &gates);
+        move |method: &str, path: &str, body: &str| {
+            let engine = Engine { index: &index, semantics, graph: validator.graph(), config, embedder: &HashEmbedder };
+            match (method, path) {
+                ("GET", "/health") => health(&engine),
+                ("POST", "/query" | "/search") => ask(&engine, gates, path == "/query", body),
+                _ => (404, json!({"error": "not found"})),
+            }
+        }
+    });
+}
+
+fn health(e: &Engine) -> (u16, Value) {
+    let number = |name: &str| e.index.meta(name).and_then(|v| v.parse::<f64>().ok());
+    for name in ["rag_eval_recall_at_k", "rag_eval_citation_accuracy", "rag_eval_abstention"] {
+        number(name).into_iter().for_each(|v| telemetry::set(name, v));
+    }
+    let age = number("indexed_at").map(|t| now() - t);
+    let fresh = age.is_some_and(|a| a < TOO_OLD_S);
+    let counts = json!({"events": e.index.count("event"), "summaries": e.index.count("summary"), "documents": e.index.count("document")});
+    let body = json!({"ok": fresh, "index_age_s": age.map(f64::round), "index": counts, "version": e.config.version, "site": e.semantics.site()});
+    (if fresh { 200 } else { 503 }, body)
+}
+
+fn ask(e: &Engine, gates: &Gates, with_answer: bool, body: &str) -> (u16, Value) {
+    let q: RagQuery = match serde_json::from_str(body) {
+        Ok(q) => q,
+        Err(error) => return (400, json!({"error": error.to_string()})),
+    };
+    if q.text.trim().is_empty() || q.text.chars().count() > 300 {
+        return (400, json!({"error": "a question has 1 to 300 letters"}));
+    }
+    let scope = |own: &str, wanted: &str, corpora: &[&str]| {
+        let input = json!({"own_site": own, "requested_site": wanted, "corpora": corpora});
+        gates.opa("retrieval/allow", &input)?.as_bool().ok_or("OPA did not say yes or no".to_string())
+    };
+    match e.ask(&q, now(), &scope) {
+        Ok(a) => {
+            e.record(&q.text, &a);
+            telemetry::log(SERVICE, "info", "question", json!({"route": a.route, "abstained": a.abstained, "reason": a.reason, "sources": a.citations.len(), "loops": a.budget_used.max_loops}));
+            let mut v = json!(a);
+            if !with_answer {
+                v.as_object_mut().expect("an answer").remove("answer");
+            }
+            (200, v)
+        }
+        Err(error) => {
+            telemetry::log(SERVICE, "error", "question failed", json!({ "error": error }));
+            (500, json!({"error": "the index does not answer"}))
+        }
+    }
+}

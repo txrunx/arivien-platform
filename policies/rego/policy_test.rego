@@ -16,4 +16,20 @@ test_high_risk_needs_a_person if data.arivien.approval.required with input as ca
 
 test_low_risk_does_not if not data.arivien.approval.required with input as calm("vehicle_dwell")
 
+ask(own, wanted, corpora) := {"own_site": own, "requested_site": wanted, "corpora": corpora}
+
+test_own_site_may_be_searched if data.arivien.retrieval.allow with input as ask("main", "main", ["event"])
+
+test_another_site_may_not if not data.arivien.retrieval.allow with input as ask("main", "berlin", ["event"])
+
+test_raw_messages_are_not_a_source if not data.arivien.retrieval.allow with input as ask("main", "main", ["event", "raw"])
+
+test_a_question_without_a_site_is_refused if not data.arivien.retrieval.allow with input as ask("", "", ["event"])
+
+test_a_service_may_ask if data.system.authz.allow with input as {"method": "POST", "path": ["v1", "data", "arivien", "tools", "verdict"]}
+
+test_nobody_changes_a_rule if not data.system.authz.allow with input as {"method": "PUT", "path": ["v1", "policies", "x"]}
+
+test_nobody_changes_the_list if not data.system.authz.allow with input as {"method": "PATCH", "path": ["v1", "data", "arivien"]}
+
 test_missing_input_needs_a_person if data.arivien.approval.required with input as {}

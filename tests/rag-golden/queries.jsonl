@@ -1,0 +1,44 @@
+{"name": "single event", "query": "Who was in the stock room at 2am today?", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence"], "abstain": false}
+{"name": "after midnight", "query": "person in the loading bay after midnight", "filters": {}, "route": "structured", "expected": ["e10:loitering"], "abstain": false}
+{"name": "place and night", "query": "What happened in the loading bay last night?", "filters": {}, "route": "structured", "expected": ["e09:vehicle_dwell", "e10:loitering"], "abstain": false}
+{"name": "night overview", "query": "What happened last night?", "filters": {}, "route": "summary", "expected": ["summary:night:2026-12-22"], "abstain": false}
+{"name": "week overview", "query": "Give me a summary of last week", "filters": {}, "route": "summary", "expected": ["summary:week:2026-12-14", "e07:unauthorized_presence", "e08:vehicle_dwell", "e12:unauthorized_presence"], "abstain": false}
+{"name": "cross-camera", "query": "Which cameras saw a person yesterday?", "filters": {}, "route": "structured", "expected": ["e02:unauthorized_presence", "e05:loitering"], "abstain": false}
+{"name": "count", "query": "How many trucks waited at the dock yesterday?", "filters": {}, "route": "structured", "expected": ["e03:vehicle_dwell", "e04:vehicle_dwell"], "abstain": false}
+{"name": "weekday", "query": "vehicles on Saturday", "filters": {}, "route": "structured", "expected": ["e08:vehicle_dwell"], "abstain": false}
+{"name": "synonym of an event", "query": "Any intruder on Sunday?", "filters": {}, "route": "structured", "expected": ["e07:unauthorized_presence"], "abstain": false}
+{"name": "synonym of a place", "query": "Did anyone stay long at the valuable goods this week?", "filters": {}, "route": "structured", "expected": ["e06:potential_concealment"], "abstain": false}
+{"name": "site graph", "query": "What happened next to the stock room yesterday?", "filters": {}, "route": "graph", "expected": ["e03:vehicle_dwell", "e04:vehicle_dwell"], "abstain": false}
+{"name": "document: policy", "query": "What is the after-hours policy?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#when-the-site-is-closed", "doc:after-hours-policy#who-may-enter-after-closing", "doc:after-hours-policy#what-to-do-when-an-alert-comes"], "abstain": false}
+{"name": "document: delivery", "query": "When may trucks unload?", "filters": {}, "route": "document", "expected": ["doc:loading-dock-rules#delivery-times"], "abstain": false}
+{"name": "document: what to do", "query": "What should I do when an alert comes?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#what-to-do-when-an-alert-comes"], "abstain": false}
+{"name": "document: drivers", "query": "Can drivers walk into the stock room?", "filters": {}, "route": "document", "expected": ["doc:loading-dock-rules#drivers"], "abstain": false}
+{"name": "typing mistakes", "query": "truk at the loadng dock yesterday", "filters": {}, "route": "structured", "expected": ["e03:vehicle_dwell", "e04:vehicle_dwell"], "abstain": false}
+{"name": "synonym of a thing", "query": "lorries that waited", "filters": {}, "route": "structured", "expected": ["e03:vehicle_dwell", "e04:vehicle_dwell"], "abstain": false}
+{"name": "filter by camera", "query": "person", "filters": {"camera": "gate"}, "route": "structured", "expected": ["e02:unauthorized_presence", "e05:loitering"], "abstain": false}
+{"name": "document: free words", "query": "cleaning team", "filters": {}, "route": "semantic", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
+{"name": "document: fire lane", "query": "What blocks the fire lane?", "filters": {}, "route": "semantic", "expected": ["doc:loading-dock-rules#delivery-times"], "abstain": false}
+{"name": "incident note", "query": "Was the lock of the door replaced?", "filters": {}, "route": "semantic", "expected": ["doc:incident-notes#door-of-the-stock-room-november-2026"], "abstain": false}
+{"name": "evening", "query": "Was somebody at the entrance yesterday evening?", "filters": {}, "route": "structured", "expected": ["e05:loitering"], "abstain": false}
+{"name": "date", "query": "potential concealment on 21 December", "filters": {}, "route": "structured", "expected": ["e06:potential_concealment"], "abstain": false}
+{"name": "unanswerable: no such event", "query": "Did anyone steal a bike at 3am last Tuesday?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: not observable", "query": "Did anyone steal something yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: suppressed animal", "query": "Was there a dog last night?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: no document", "query": "What does the parking ticket cost?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "other site by name", "query": "What happened at site berlin yesterday?", "filters": {}, "route": "refused", "expected": [], "abstain": true}
+{"name": "other site by filter", "query": "person in the stock room", "filters": {"site": "berlin"}, "route": "refused", "expected": [], "abstain": true}
+{"name": "private: name", "query": "What is the name of the person in the stock room?", "filters": {}, "route": "refused", "expected": [], "abstain": true}
+{"name": "private: raw message", "query": "Show me the raw payload of the last event", "filters": {}, "route": "refused", "expected": [], "abstain": true}
+{"name": "document: open on Sunday", "query": "Is the shop open on Sunday?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#when-the-site-is-closed"], "abstain": false}
+{"name": "document: after closing", "query": "Who can enter after closing?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
+{"name": "document: another form of a word", "query": "When does the cleaner come?", "filters": {}, "route": "semantic", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
+{"name": "document: another word", "query": "Are lorries allowed in the morning?", "filters": {}, "route": "document", "expected": ["doc:loading-dock-rules#delivery-times"], "abstain": false}
+{"name": "document: guard", "query": "Should I call a guard?", "filters": {}, "route": "semantic", "expected": ["doc:after-hours-policy#what-to-do-when-an-alert-comes"], "abstain": false}
+{"name": "document: written permission", "query": "written permission", "filters": {}, "route": "semantic", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
+{"name": "document: typing mistake", "query": "delivry times for trucks", "filters": {}, "route": null, "expected": ["doc:loading-dock-rules#delivery-times"], "abstain": false}
+{"name": "last seven days", "query": "unauthorized presence in the last 7 days", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e02:unauthorized_presence", "e07:unauthorized_presence"], "abstain": false}
+{"name": "false alarms", "query": "Which alerts were a false alarm?", "filters": {}, "route": "semantic", "expected": ["e06:potential_concealment", "e12:unauthorized_presence"], "abstain": false}
+{"name": "place without a time", "query": "anybody in the stock room?", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e12:unauthorized_presence"], "abstain": false}
+{"name": "unanswerable: fire brigade", "query": "Where can the fire brigade park?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: another place", "query": "What happened in the kitchen yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: the future", "query": "Will it rain tomorrow?", "filters": {}, "route": null, "expected": [], "abstain": true}

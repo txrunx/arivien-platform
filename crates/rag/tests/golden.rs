@@ -1,0 +1,85 @@
+//! The labelled questions of tests/rag-golden, and what must never come out.
+
+use rag::{eval::*, index::Index, text::HashEmbedder, Config, Engine, RagBudget, RagQuery, Route};
+use semantic_validator::Validator;
+use std::path::Path;
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+struct Built {
+    site: Site,
+    index: Index,
+    config: Config,
+    _dir: tempfile::TempDir,
+}
+
+fn built() -> Built {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::load(format!("{ROOT}/semantics/rag")).unwrap();
+    let site = Site::build(Path::new(ROOT), dir.path()).unwrap();
+    let index = site.index(&dir.path().join("i.db"), &config).unwrap();
+    Built { site, index, config, _dir: dir }
+}
+
+#[test]
+fn golden_questions() {
+    let b = built();
+    let run = b.site.run(&b.index, &b.config).unwrap();
+    assert!(run.numbers.good(), "{HEAD}\n{}", run.numbers.row());
+}
+
+#[test]
+fn nothing_private_is_in_the_index() {
+    let b = built();
+    let all: String = b.index.db.query_row("SELECT group_concat(ref_id || text || synonyms || coalesce(label,'')) FROM chunks", [], |r| r.get(0)).unwrap();
+    // The camera message of each test event holds this name and this number plate.
+    assert!(!["Asha", "asha", "KA01", "raw", "snapshot", "payload"].iter().any(|p| all.contains(p)), "{all}");
+}
+
+#[test]
+fn a_suppressed_event_is_not_indexed() {
+    let b = built();
+    assert_eq!(b.index.db.query_row("SELECT COUNT(*) FROM chunks WHERE ref_id LIKE 'x01%'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+}
+
+fn ask(b: &Built, text: &str, budget: Option<RagBudget>, scope: &rag::Scope) -> rag::RagAnswer {
+    let v = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
+    let e = Engine { index: &b.index, semantics: &b.site.semantics, graph: v.graph(), config: &b.config, embedder: &HashEmbedder };
+    e.ask(&RagQuery { text: text.into(), filters: Default::default(), budget }, b.site.now, scope).unwrap()
+}
+
+#[test]
+fn without_opa_there_is_no_answer() {
+    let a = ask(&built(), "trucks yesterday", None, &|_, _, _| Err("down".into()));
+    assert_eq!((a.abstained, a.route, a.reason), (true, Route::Refused, Some("scope_unavailable")));
+}
+
+#[test]
+fn a_question_can_only_make_the_budget_smaller() {
+    let b = built();
+    let budget = |n| Some(RagBudget { top_k: n, max_rerank: 1000, max_context_tokens: 100_000, max_loops: 99 });
+    let count = |n| ask(&b, "person", budget(n), &|_, _, _| Ok(true)).citations.len();
+    assert_eq!((count(2), count(500)), (2, b.config.budget.top_k));
+}
+
+#[test]
+fn an_event_that_is_gone_leaves_the_index() {
+    let b = built();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
+    let store = dir.path().join("empty.db");
+    event_store::Store::open(&store).unwrap();
+    let indexer = rag::index::Indexer { index: &b.index, semantics: &b.site.semantics, graph: v.graph(), embedder: &HashEmbedder, multi_representation: true, summaries: true };
+    indexer.events(&rusqlite::Connection::open(&store).unwrap(), None).unwrap();
+    assert_eq!((b.index.count("event"), b.index.count("summary")), (1, 0)); // the one left is of the other site
+}
+
+#[test]
+fn a_part_that_is_not_built_cannot_be_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("prompts")).unwrap();
+    std::fs::copy(format!("{ROOT}/semantics/rag/prompts/answers.yaml"), dir.path().join("prompts/answers.yaml")).unwrap();
+    let text = std::fs::read_to_string(format!("{ROOT}/semantics/rag/retrievers.yaml")).unwrap();
+    std::fs::write(dir.path().join("retrievers.yaml"), text.replace("hyde: false", "hyde: true")).unwrap();
+    assert!(Config::load(dir.path()).unwrap_err().contains("not built"));
+}

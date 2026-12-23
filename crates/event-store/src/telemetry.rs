@@ -23,6 +23,22 @@ pub fn add(metric: &str, label: &str, value: &str, n: f64) {
     *c.entry(format!("{metric}{{{label}=\"{value}\"}}")).or_insert(0.0) += n;
 }
 
+/// A value that goes up and down, for example an age.
+pub fn set(metric: &str, value: f64) {
+    COUNTERS.lock().unwrap_or_else(|e| e.into_inner()).insert(metric.into(), value);
+}
+
+/// One measured time, as a Prometheus histogram.
+pub fn observe(metric: &str, ms: f64) {
+    let mut c = COUNTERS.lock().unwrap_or_else(|e| e.into_inner());
+    for limit in ["0.5", "1", "2", "5", "10", "25", "50", "100", "250", "1000", "+Inf"] {
+        let within = limit.parse::<f64>().map_or(true, |l| ms <= l);
+        *c.entry(format!("{metric}_bucket{{le=\"{limit}\"}}")).or_insert(0.0) += f64::from(u8::from(within));
+    }
+    *c.entry(format!("{metric}_sum")).or_insert(0.0) += ms;
+    *c.entry(format!("{metric}_count")).or_insert(0.0) += 1.0;
+}
+
 fn exposition() -> String {
     COUNTERS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| format!("{k} {v}\n")).collect()
 }
@@ -36,11 +52,23 @@ pub fn serve_metrics() {
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.read(&mut [0; 2048]);
+            read_head(&mut stream);
             let body = exposition();
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
+}
+
+/// Reads to the empty line. A request can come in pieces, and closing a connection with
+/// unread bytes cuts off the answer.
+fn read_head(stream: &mut impl Read) {
+    let (mut head, mut part) = (Vec::new(), [0; 2048]);
+    while head.len() < 16_384 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        match stream.read(&mut part) {
+            Ok(n) if n > 0 => head.extend_from_slice(&part[..n]),
+            _ => break,
+        }
+    }
 }
 
 /// One finished piece of work. All services use the trace id of the event, so a
@@ -94,6 +122,20 @@ mod tests {
         add("arivien_test_total", "decision", "pass", 1.0);
         add("arivien_test_total", "decision", "pass", 1.0);
         assert!(exposition().contains("arivien_test_total{decision=\"pass\"} 2\n"));
+    }
+
+    #[test]
+    fn a_time_lands_in_its_buckets() {
+        observe("arivien_test_ms", 3.0);
+        let text = exposition();
+        assert!(text.contains("arivien_test_ms_bucket{le=\"2\"} 0\n") && text.contains("arivien_test_ms_bucket{le=\"5\"} 1\n"), "{text}");
+    }
+
+    #[test]
+    fn a_request_in_pieces_is_read_to_its_end() {
+        let mut rest = (&b"GET /metrics HTTP/1.1\r\n"[..]).chain(&b"Host: x\r\n\r\n"[..]);
+        read_head(&mut rest);
+        assert_eq!(rest.read(&mut [0; 9]).unwrap(), 0);
     }
 
     #[test]

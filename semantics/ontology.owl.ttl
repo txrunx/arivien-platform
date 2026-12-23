@@ -1,0 +1,40 @@
+# The T-Box: which kinds of things exist and what must be true about them.
+@prefix arv:  <https://arivien.local/ns#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://arivien.local/ns> a owl:Ontology ; owl:versionInfo "ontology-1.0.0" .
+
+arv:Event a owl:Class .
+arv:HighRiskEvent a owl:Class ; rdfs:subClassOf arv:Event ; rdfs:comment "A person must decide. Same list as high_risk_events in policies/policy.json." .
+arv:UnauthorizedPresence a owl:Class ; rdfs:subClassOf arv:HighRiskEvent ; owl:disjointWith arv:AuthorizedPresence .
+arv:AuthorizedPresence a owl:Class ; rdfs:subClassOf arv:Event .
+arv:PotentialConcealment a owl:Class ; rdfs:subClassOf arv:HighRiskEvent ; owl:disjointWith arv:VehicleDwell .
+arv:VehicleDwell a owl:Class ; rdfs:subClassOf arv:Event .
+arv:Loitering a owl:Class ; rdfs:subClassOf arv:Event .
+arv:PersonPresence a owl:Class ; rdfs:subClassOf arv:Event .
+arv:Unclassified a owl:Class ; rdfs:subClassOf arv:Event .
+
+arv:Site a owl:Class .
+arv:Camera a owl:Class ; owl:disjointWith arv:Zone .
+arv:Zone a owl:Class .
+arv:RestrictedZone a owl:Class ; rdfs:subClassOf arv:Zone ; owl:disjointWith arv:PublicZone .
+arv:HighValueZone a owl:Class ; rdfs:subClassOf arv:Zone .
+arv:PublicZone a owl:Class ; rdfs:subClassOf arv:Zone .
+arv:LoadingZone a owl:Class ; rdfs:subClassOf arv:Zone .
+
+arv:Alert a owl:Class .
+arv:AgentPayload a owl:Class .
+arv:Approval a owl:Class .
+arv:ToolCall a owl:Class .
+arv:SendNotification a owl:Class ; rdfs:subClassOf arv:ToolCall .
+
+arv:locatedIn a owl:ObjectProperty, owl:TransitiveProperty .
+arv:hangsIn a owl:ObjectProperty ; rdfs:subPropertyOf arv:locatedIn .
+arv:adjacentTo a owl:ObjectProperty, owl:SymmetricProperty ; rdfs:domain arv:Zone ; rdfs:range arv:Zone .
+arv:hasCamera a owl:ObjectProperty ; owl:inverseOf arv:isCameraOf ; rdfs:domain arv:Site ; rdfs:range arv:Camera .
+arv:isCameraOf a owl:ObjectProperty .
+arv:observedBy a owl:ObjectProperty ; rdfs:range arv:Camera .
+arv:occurredIn a owl:ObjectProperty ; rdfs:range arv:Zone .
+arv:about a owl:ObjectProperty ; rdfs:range arv:Event .
+arv:approvedBy a owl:ObjectProperty ; rdfs:range arv:Approval .

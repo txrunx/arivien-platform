@@ -1,19 +1,37 @@
 //! Replays tests/golden-set/events.jsonl through normalizer, guardrails and harness.
 
+use event_store::gates::{event_ld, ShaclReport};
 use event_store::semantics::Semantics;
 use event_store::{tag, GuardrailOutcome};
 use frigate_normalizer::Normalizer;
-use harness::{policy::Policy, run, Budget, MockPlanner};
+use harness::{policy::*, run, Budget, Gate, MockPlanner};
+use semantic_validator::Validator;
 use serde_json::{json, Value};
 use std::time::Duration;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
+struct Local<'a>(&'a Validator, &'a Policy);
+
+impl Gate for Local<'_> {
+    fn shapes(&mut self, _: &str, data: &Value) -> Result<ShaclReport, String> {
+        ShaclReport::read(self.0.validate(&data.to_string())?)
+    }
+    fn tool(&mut self, name: &str) -> Result<Verdict, String> {
+        Ok(self.1.tool(name))
+    }
+    /// Never asks for a person, so the test shows what the harness itself decides.
+    fn approval(&mut self, _: &str, _: &[String], _: &[String]) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
 #[test]
 fn golden_set() {
     let semantics = Semantics::load(format!("{ROOT}/semantics")).unwrap();
     let policy = Policy::load(format!("{ROOT}/policies/policy.json")).unwrap();
-    let budget = Budget { steps: 4, tokens: 4000, cost_usd: 0.05, time: Duration::from_secs(20) };
+    let validator = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
+    let budget = Budget { steps: 8, tokens: 4000, cost_usd: 0.05, time: Duration::from_secs(20) };
     let text = std::fs::read_to_string(format!("{ROOT}/tests/golden-set/events.jsonl")).unwrap();
     let mut wrong = vec![];
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -23,9 +41,11 @@ fn golden_set() {
         for m in case["messages"].as_array().unwrap() {
             let at = m["after"]["frame_time"].as_f64().unwrap();
             for event in normalizer.message(m, at).unwrap() {
-                let g = guardrail_engine::guard(&event, Ok(&semantics));
+                let mut g = guardrail_engine::guard(&event, Ok(&semantics));
+                let report = validator.validate(&event_ld(&g.event, semantics.glossary.resolve(&event.label)).to_string());
+                guardrail_engine::apply_shapes(&mut g, report.and_then(ShaclReport::read));
                 let approval = (g.decision.decision == GuardrailOutcome::Pass)
-                    .then(|| run(&g, &mut MockPlanner, Some(&policy), budget, |_, _| Ok(json!({"count": 0}))).requires_human_approval);
+                    .then(|| run(&g, &mut MockPlanner, Some(&policy), &mut Local(&validator, &policy), budget, |_, _| Ok(json!({"count": 0}))).requires_human_approval);
                 got.push(json!({"event_type": event.event_type, "decision": tag(&g.decision.decision), "approval": approval}));
             }
         }

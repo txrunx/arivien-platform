@@ -18,3 +18,4 @@ serde_json.workspace = true
 [dev-dependencies]
 frigate-normalizer.workspace = true
 guardrail-engine.workspace = true
+semantic-validator.workspace = true

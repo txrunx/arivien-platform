@@ -9,6 +9,7 @@ use sha2::Sha256;
 
 const PAGE: &str = include_str!("page.html");
 const LONGEST_NOTE: usize = 500;
+const LONGEST_QUESTION: usize = 300;
 
 pub struct Keys {
     pub proxy: String,
@@ -36,7 +37,10 @@ fn error(status: u16, text: &str) -> Reply {
     Reply::Json(status, json!({ "error": text }))
 }
 
-pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value) -> Reply {
+/// Sends a question to arivien-rag and returns its answer.
+pub type Ask<'a> = dyn Fn(&str) -> Result<Value, String> + 'a;
+
+pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, ask: &Ask) -> Reply {
     // Comparing signatures takes the same time however much of the key is right.
     let through_caddy = verify(&keys.proxy, "proxy", &sign(r.proxy_key, "proxy"));
     if !through_caddy || r.person.is_empty() {
@@ -49,9 +53,27 @@ pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value) -> Reply {
         ("GET", "/api/decided") => done(list(store, AlertList::Decided, r.person, phone)),
         ("GET", "/api/information") => done(list(store, AlertList::Information, r.person, phone)),
         ("POST", "/api/decide") if r.from_page => done(decide(r, store, keys)),
+        ("POST", "/api/ask") if r.from_page => question(r, ask),
+        ("POST", "/api/trace") if r.from_page => done(trace(r, store)),
         ("POST", _) => error(403, "Use the page."),
         _ => error(404, "Not found."),
     }
+}
+
+fn question(r: &Request, ask: &Ask) -> Reply {
+    let body: Value = serde_json::from_str(r.body).unwrap_or_default();
+    let text = body["question"].as_str().unwrap_or_default().trim();
+    if text.is_empty() || text.chars().count() > LONGEST_QUESTION {
+        return error(400, "Please ask in 1 to 300 letters.");
+    }
+    ask(text).map_or_else(|_| error(502, "The question service does not answer."), |v| Reply::Json(200, v))
+}
+
+/// How one event was understood, checked and handled.
+fn trace(r: &Request, store: &Store) -> Result<Reply, String> {
+    let body: Value = serde_json::from_str(r.body).unwrap_or_default();
+    let found = store.trace(body["event"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    Ok(if found.is_empty() { error(404, "This event is not stored.") } else { Reply::Json(200, json!({ "trace": found })) })
 }
 
 fn list(store: &Store, which: AlertList, person: &str, phone: &Value) -> Result<Reply, String> {
@@ -60,8 +82,9 @@ fn list(store: &Store, which: AlertList, person: &str, phone: &Value) -> Result<
         .into_iter()
         .map(|(alert, answer)| json!({"title": title(alert["event_type"].as_str().unwrap_or_default()), "alert": alert, "answer": answer}))
         .collect();
+    let (held, held_reason) = store.held_since(now() - 86400.0).map_err(|e| e.to_string())?;
     let waiting = store.waiting_count().map_err(|e| e.to_string())?;
-    Ok(Reply::Json(200, json!({"alerts": alerts, "waiting": waiting, "person": person, "phone": phone})))
+    Ok(Reply::Json(200, json!({"alerts": alerts, "waiting": waiting, "person": person, "phone": phone, "held": held, "held_reason": held_reason})))
 }
 
 fn decide(r: &Request, store: &Store, keys: &Keys) -> Result<Reply, String> {
@@ -141,7 +164,7 @@ mod tests {
 
     impl Site {
         fn ask(&self, r: Request) -> (u16, Value) {
-            match handle(&r, &self.store, &self.keys, &Value::Null) {
+            match handle(&r, &self.store, &self.keys, &Value::Null, &|q| if q == "down" { Err("no".into()) } else { Ok(json!({"answer": q})) }) {
                 Reply::Json(status, v) => (status, v),
                 Reply::Page(_) => (200, Value::Null),
             }
@@ -198,6 +221,23 @@ mod tests {
         s.answer(ID, "approved");
         assert_eq!(audit(&s.store, &s.keys).unwrap(), (1, vec![]));
         assert_eq!(audit(&s.store, &Keys { proxy: "p".into(), approval: "other".into() }).unwrap().1, [ID]);
+    }
+
+    #[test]
+    fn a_question_goes_to_the_question_service() {
+        let s = site();
+        let ask = |text: &str, from_page| {
+            let body = json!({ "question": text }).to_string();
+            s.ask(Request { method: "POST", path: "/api/ask", proxy_key: "p", person: "asha", from_page, body: &body })
+        };
+        assert_eq!(ask("trucks today", true), (200, json!({"answer": "trucks today"})));
+        assert_eq!([ask("", true).0, ask("down", true).0, ask("trucks", false).0], [400, 502, 403]);
+    }
+
+    #[test]
+    fn the_trace_of_an_unknown_event_is_not_found() {
+        let body = json!({"event": "x"}).to_string();
+        assert_eq!(site().ask(Request { method: "POST", path: "/api/trace", proxy_key: "p", person: "asha", from_page: true, body: &body }).0, 404);
     }
 
     #[test]

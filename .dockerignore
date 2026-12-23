@@ -6,3 +6,6 @@ secrets
 certs
 docs
 backup
+site-docs
+tests
+infra

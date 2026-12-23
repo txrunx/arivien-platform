@@ -9,7 +9,7 @@ backup() {
     sqlite3 "$db" ".timeout 10000" ".backup '$copy'"
     [ "$(sqlite3 "$copy" 'PRAGMA integrity_check')" = ok ]
   done
-  tar -C /site -czf "$dir/site.tar.gz" semantics policies configs
+  tar -C /site -czf "$dir/site.tar.gz" semantics policies configs site-docs
   mv "$dir" "/backup/$name"
   ls -d /backup/2* | sort -r | tail -n +$((${BACKUP_KEEP:-14} + 1)) | xargs -r rm -rf
   echo "backup $name"
@@ -30,5 +30,7 @@ case ${1:-now} in
     rm -f /data/arivien.db-* /raw/raw.db-*
     cp "$from/arivien.db" /data/arivien.db
     cp "$from/raw.db" /raw/raw.db
+    # The index is made from the events: throw it away, the indexer builds it again.
+    rm -f /index/rag.db /index/rag.db-*
     echo "restored $2" ;;
 esac

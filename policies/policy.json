@@ -1,10 +1,16 @@
 {
-  "policy_version": "policy-1.0.0",
-  "procedural_version": "triage-1.0.0",
+  "policy_version": "policy-1.1.0",
+  "procedural_version": "triage-1.1.0",
   "high_risk_events": ["unauthorized_presence", "potential_concealment"],
+  "corpora": ["event", "summary", "document"],
   "tools": {
     "zone_history": "READ",
+    "search_events": "READ",
+    "search_history_summary": "READ",
+    "ask_site_docs": "READ",
     "redacted_snapshot": "READ",
+    "send_notification": "WRITE",
+    "request_human_review": "WRITE",
     "annotate_event": "WRITE",
     "create_ticket": "EXECUTE",
     "unlock_door": "CRITICAL",

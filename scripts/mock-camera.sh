@@ -1,6 +1,9 @@
 #!/bin/sh
 # Pretends to be Frigate. Runs inside the mock-camera container.
-#   once ID LABEL ZONE SECONDS [SCORE]    loop
+#   once ID LABEL ZONE SECONDS [SCORE]     a visit that happens now
+#   past                                   visits that are over, one in each line of the
+#                                          input: ID LABEL ZONE SECONDS START [SCORE]
+#   loop
 set -eu
 say() { # type seconds-since-start
   end=null
@@ -15,11 +18,16 @@ visit() {
 }
 case ${1:-loop} in
   once) shift; visit "$@" ;;
+  past) while read -r id label zone seconds start score; do
+      score=${score:-0.91}
+      say new 0 </dev/null
+      say end "$seconds" </dev/null
+    done ;;
   loop) n=0; while :; do
       n=$((n + 1))
       visit "$(date +%s).$n-person" person after_hours 8
       visit "$(date +%s).$n-dog" dog after_hours 8
       visit "$(date +%s).$n-truck" truck loading_dock 35
-      sleep 20
+      sleep "${MOCK_PAUSE_S:-20}"
     done ;;
 esac

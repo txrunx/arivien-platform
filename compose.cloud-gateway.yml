@@ -1,0 +1,6 @@
+# Reserved for the cloud gateway. There is no gateway service yet, so this file adds none
+# and starting it sends nothing anywhere. What exists is the gate that decides which
+# fields may leave: crates/event-store/src/cloud_gate.rs. What must be built:
+# docs/05-cloud-setup.md. The service arivien-gateway will be added here, with the profile
+# cloud-gateway and the networks arivien-core and arivien-cloud-egress.
+include: [docker-compose.yml]

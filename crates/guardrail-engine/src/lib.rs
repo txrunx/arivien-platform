@@ -1,6 +1,7 @@
 //! Pass, suppress or hold: fixed rules only. No model has a say here.
 //! Stage 1 condition, 2 confidence, 3 privacy (redaction), 4 fail-closed.
 
+use event_store::gates::ShaclReport;
 use event_store::semantics::Semantics;
 use event_store::{now, EventStatus, GuardedEvent, GuardrailDecision, GuardrailOutcome, NormalizedEvent, RuleResult};
 use GuardrailOutcome::{Hold, Pass, Suppress};
@@ -22,10 +23,30 @@ pub fn guard(event: &NormalizedEvent, semantics: Result<&Semantics, &str>) -> Gu
             reason: if failed.is_empty() { "all rules passed".into() } else { failed.join(", ") },
             rules,
             semantics_version: semantics.map_or_else(|_| "unavailable".into(), Semantics::version),
+            shacl_report_id: None,
             decided_at: now(),
         },
         event: event.redacted(),
+        shacl_report: None,
     }
+}
+
+/// The shapes have the last word on a pass. What the rules suppressed stays suppressed.
+pub fn apply_shapes(g: &mut GuardedEvent, report: Result<ShaclReport, String>) {
+    let (passed, detail) = match &report {
+        Ok(r) if r.conforms => (true, "conforms".into()),
+        Ok(r) => (false, r.messages.join("; ")),
+        Err(e) => (false, format!("the validator does not answer: {e}")),
+    };
+    g.decision.rules.push(rule("semantic_shapes", passed, detail));
+    if !passed {
+        let earlier = Some(g.decision.reason.clone()).filter(|_| g.decision.decision != Pass);
+        g.decision.reason = earlier.into_iter().chain(["semantic_shapes".into()]).collect::<Vec<_>>().join(", ");
+        if g.decision.decision == Pass {
+            g.decision.decision = Hold;
+        }
+    }
+    g.shacl_report = report.ok().map(|r| r.report);
 }
 
 /// A decision that could not be stored cannot be audited: hold it.
@@ -112,6 +133,22 @@ mod tests {
             NormalizedEvent { zone: None, ..event() },
         ] {
             assert_eq!(decide(&e), Suppress, "{e:?}");
+        }
+    }
+
+    #[test]
+    fn the_shapes_can_stop_a_pass_but_never_cause_one() {
+        let report = |conforms| Ok(ShaclReport { conforms, messages: vec!["too weak".into()], report: json!({}) });
+        for (event, report, expected) in [
+            (event(), report(true), Pass),
+            (event(), report(false), Hold),
+            (event(), Err("offline".into()), Hold),
+            (NormalizedEvent { score: Some(0.3), ..super::tests::event() }, report(false), Suppress),
+            (NormalizedEvent { score: Some(0.3), ..super::tests::event() }, report(true), Suppress),
+        ] {
+            let mut g = guard(&event, Ok(&semantics()));
+            apply_shapes(&mut g, report);
+            assert_eq!(g.decision.decision, expected, "{:?}", g.decision);
         }
     }
 

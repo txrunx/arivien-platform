@@ -1,0 +1,8 @@
+# The sentences around the evidence. No language model writes here: the evidence itself is
+# quoted word for word. SEAM: a prompt for a local model belongs next to this file.
+version: "answers-1.0.0"
+nothing_found: "I found no stored event or document for this. Only events that passed the rules are stored for questions, so this does not prove that nothing happened."
+not_covered: "I cannot answer this: nothing in the events or documents is about {words}."
+private: "I cannot answer this. Arivien does not store names, faces, number plates or passwords for questions."
+other_site: "This question is about another site. Only the events of this site may be searched."
+scope_unavailable: "I cannot answer now: the rule that limits a question to this site does not answer."

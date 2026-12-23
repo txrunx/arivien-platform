@@ -36,8 +36,19 @@ label{font-size:14px;color:var(--soft)}
 .do button:disabled{opacity:.5;cursor:wait}
 a{color:var(--mint)}
 .answer{border-top:1px solid var(--line);padding-top:12px;font-size:15px;overflow-wrap:anywhere}
+.ask{display:flex;gap:8px;margin:4px 0 12px}.ask input{margin:0}
+.ask button{flex:none;border-radius:8px;padding:10px 20px;font-weight:600;background:var(--mint);color:#06211c}
+.tries{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.tries button{border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:14px;color:var(--soft)}
+.sources{list-style:none;padding:0;margin-top:12px}
+.sources li{border-top:1px solid var(--line);padding:10px 0;font-size:15px;overflow-wrap:anywhere}
+.sources small{display:block;color:var(--soft);font-size:13px}
+details{border-top:1px solid var(--line);margin-top:14px;padding-top:4px;font-size:14px}
+summary{cursor:pointer;color:var(--soft);min-height:44px;display:flex;align-items:center}
+summary::before{content:"+";width:18px}details[open] summary::before{content:"\2212"}
 .empty{text-align:center;color:var(--soft);padding:56px 16px}
 .empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:4px}
+@media(max-width:480px){nav button{padding-left:8px;padding-right:8px;font-size:15px}}
 </style>
 <header>
   <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#122326"/><path d="M7 24 16 7l9 17" fill="none" stroke="#8fe3d2" stroke-width="3"/><circle cx="16" cy="20" r="3" fill="#8fe3d2"/></svg>
@@ -48,12 +59,23 @@ a{color:var(--mint)}
     <button role="tab" data-list="waiting">Needs you<span id="count" hidden></span></button>
     <button role="tab" data-list="decided">Answered</button>
     <button role="tab" data-list="information">Information</button>
+    <button role="tab" data-list="ask">Ask</button>
   </nav>
   <p class="note bad" id="error" role="alert" hidden></p>
   <p class="note" id="phone" hidden></p>
+  <p class="note bad" id="held" hidden></p>
+  <section id="ask" hidden>
+    <form id="askform">
+      <label for="question">Ask about events and site rules</label>
+      <div class="ask"><input id="question" maxlength="300" autocomplete="off" placeholder="What happened last night?"><button>Ask</button></div>
+    </form>
+    <div class="tries" id="tries"></div>
+    <div id="answers" aria-live="polite"></div>
+  </section>
   <div id="list" aria-live="polite"></div>
 </main>
 <script>
+const post=body=>({method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify(body)});
 const $=id=>document.getElementById(id),list=$('list');
 let tab='waiting',shown='',moved=0;
 // A new alert pushes the others down. A click just after that was meant for another alert.
@@ -64,7 +86,7 @@ const upper=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const clock=t=>new Date(t*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 function ago(t){const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'}
 function stay(s){return s<90?Math.round(s)+' seconds':Math.round(s/60)+' minutes'}
-const reasons={high_risk_event:'This kind of event always needs a person.',policy_unavailable:'The rules for tools could not be read.',summary_without_source:'The assistant did not name its source.',budget_exhausted:'The assistant reached its limit and stopped.',agent_failed:'The assistant did not work.',denied_tool:'The assistant asked for a forbidden tool.'};
+const reasons={high_risk_event:'This kind of event always needs a person.',policy_unavailable:'The rules for tools could not be read.',summary_without_source:'The assistant did not name its source.',budget_exhausted:'The assistant reached its limit and stopped.',agent_failed:'The assistant did not work.',rejected_too_often:'The assistant did not find an allowed way.',validator_unavailable:'The rule check did not answer.',agent_asks_a_person:'The assistant asks you to look.',policy_asks_a_person:'The rules ask for a person.',shapes:'The alert broke a rule.',denied_tool:'The assistant asked for a forbidden tool.'};
 function card({title,alert:a,answer}){
   const c=el('article'),facts=el('dl'),fact=(k,v)=>{if(v)facts.append(el('dt',k),el('dd',v))};
   c.append(el('h2',title),el('p',clock(a.started_at||a.created_at)+', '+ago(a.created_at),'when'),facts);
@@ -76,6 +98,7 @@ function card({title,alert:a,answer}){
   const video=el('a','Open Frigate');video.href='https://'+location.hostname+':8444/';video.target='_blank';video.rel='noopener';
   facts.append(el('dt','Video'),el('dd'));facts.lastChild.append(video);
   fact('To approve',(a.actions_awaiting_approval||[]).map(plain).join(', '));
+  c.append(how(a));
   if(a.requires_human_approval&&!answer)c.append(form(a,title));
   if(answer){
     const p=el('div',null,'answer');
@@ -84,6 +107,32 @@ function card({title,alert:a,answer}){
     c.append(p);
   }
   return c;
+}
+// How it was decided: opened on request, from the stored trace.
+const heldWhy={semantic_shapes:'the rule check refused it or did not answer',known_zone:'its zone is not in the settings',min_score:'the camera gave no score',rules_available:'the settings could not be read',decision_stored:'the decision could not be saved'};
+const outcome={ran:'done',rejected:'rejected',failed:'failed',denied:'forbidden',waits_for_approval:'waits for you'};
+const tools={zone_history:'Looked up earlier events here',search_events:'Searched for similar events',send_notification:'Wanted to send a plain message',request_human_review:'Asked for a person'};
+const last=s=>s?plain(String(s).split(/[#/]/).pop()):'';
+function how(a){
+  const d=el('details'),box=el('div');d.dataset.key=a.alert_id;d.append(el('summary','How this was decided'),box);
+  d.ontoggle=async()=>{
+    if(!d.open||box.firstChild)return;
+    box.append(el('p','Loading'));
+    try{
+      const r=await fetch('/api/trace',post({event:a.alert_id})),t=(await r.json()).trace?.[0];
+      if(!t)throw 0;
+      const f=el('dl'),row=(k,v)=>{if(v)f.append(el('dt',k),el('dd',v))};
+      row('Seen as',last(t.glossary.concept)||t.glossary.word);
+      row('Meaning',last(t.ontology_class).replace(/([a-z])([A-Z])/g,'$1 $2'));
+      row('Fixed rules',t.decision.result+(t.decision.reason?': '+plain(t.decision.reason):''));
+      t.agent.forEach((c,i)=>{const why=c.detail?.result?.Err;row(i?'':'Assistant',(tools[c.tool]||plain(c.tool))+': '+(outcome[c.outcome]||c.outcome)+(why?', '+why.replace(/^rejected: /,''):''))});
+      const bad=t.shacl.filter(s=>!s.conforms).length;
+      row('Rule checks',t.shacl.length+' done, '+(bad?bad+' refused something':'all fine'));
+      row('Trace',t.trace_id);
+      box.replaceChildren(f);
+    }catch{box.replaceChildren(el('p','Not available.'))}
+  };
+  return d;
 }
 function form(a,title){
   const f=el('div'),label=el('label','Note, if you like'),note=el('input'),row=el('div',null,'do');
@@ -94,7 +143,7 @@ function form(a,title){
       if(Date.now()-moved<800)return;
       row.querySelectorAll('button').forEach(x=>x.disabled=true);
       try{
-        const r=await fetch('/api/decide',{method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify({alert_id:a.alert_id,verdict,note:note.value})});
+        const r=await fetch('/api/decide',post({alert_id:a.alert_id,verdict,note:note.value}));
         const gone=r.ok||r.status===409||r.status===404;
         problem(r.ok?'':'Your answer was not saved. '+(await r.json()).error);
         if(gone)f.closest('article').remove();else row.querySelectorAll('button').forEach(x=>x.disabled=false);
@@ -108,28 +157,52 @@ function form(a,title){
 function problem(t){$('error').textContent=t;$('error').hidden=!t}
 const nothing={waiting:['Nothing needs you','New alerts appear here by themselves.'],decided:['No answers yet','Alerts that you answer are kept here.'],information:['Nothing to report','Events that need no answer appear here.']};
 async function load(){
-  const asked=tab;let d;
+  const asked=tab==='ask'?'waiting':tab,was=tab;let d;
   try{
     const r=await fetch('/api/'+asked);d=await r.json();
     if(!r.ok)throw Error(d.error);
     if($('error').dataset.net){delete $('error').dataset.net;problem('')}
   }catch(e){$('error').dataset.net=1;return problem('No connection to Arivien. This list may be old.')}
-  if(asked!==tab)return;
+  if(was!==tab)return;
   $('who').textContent=d.person;$('count').hidden=!d.waiting;$('count').textContent=d.waiting;
   document.title=(d.waiting?'('+d.waiting+') ':'')+'Arivien';
   const s=d.phone?.state;$('phone').hidden=!s||s==='ok';$('phone').classList.toggle('bad',s==='failing');
   $('phone').textContent=s==='off'?'No phone is connected, so alerts appear only on this screen.':'Phone messages do not arrive: '+(d.phone?.error||'')+'. Arivien keeps trying.';
-  // Do not redraw while somebody types a note.
+  $('held').hidden=!d.held;$('held').textContent=(d.held===1?'1 event':d.held+' events')+' in the last 24 hours could not be judged and led to no alert: '+(heldWhy[d.held_reason]||plain(d.held_reason))+'.';
+  if(tab==='ask')return;
+  // Do not redraw while somebody types a note or reads the details.
   const now=JSON.stringify(d.alerts)+Math.floor(Date.now()/60000);
-  if(now===shown||[...list.querySelectorAll('input')].some(i=>i.value||i===document.activeElement))return;
+  if(now===shown||list.querySelector('details[open]')||[...list.querySelectorAll('input')].some(i=>i.value||i===document.activeElement))return;
   shown=now;moved=Date.now();
   list.replaceChildren(...d.alerts.map(card));
   if(!d.alerts.length){const e=el('div',null,'empty');e.append(el('b',nothing[tab][0]),nothing[tab][1]);list.append(e)}
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
-  tab=b.dataset.list;shown='';list.replaceChildren(el('p','Loading','empty'));
+  tab=b.dataset.list;shown='';$('ask').hidden=tab!=='ask';list.replaceChildren(...tab==='ask'?[]:[el('p','Loading','empty')]);
   document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));load();
 });
+const kinds={event:'Event',document:'Site document',summary:'Summary',clip:'Clip'};
+async function ask(text){
+  text=text.trim();if(!text)return;
+  const c=el('article'),go=$('askform').querySelector('button');c.append(el('h2',text),el('p','Searching','when'));
+  $('answers').prepend(c);go.disabled=true;
+  try{
+    const r=await fetch('/api/ask',post({question:text})),d=await r.json();
+    if(!r.ok)throw Error(d.error);
+    c.lastChild.remove();
+    if(d.abstained)c.append(el('p',d.answer));
+    else{
+      const head=d.answer.split('\n').find(l=>/^\d+ events?.*:$/.test(l)),ul=el('ul',null,'sources');
+      if(head)c.append(el('p',head.slice(0,-1)));
+      d.citations.forEach(s=>{const li=el('li',s.snippet);li.append(el('small',kinds[s.kind]+': '+s.ref_id));ul.append(li)});
+      c.append(ul);
+    }
+    $('question').value='';
+  }catch(e){c.lastChild.textContent=e instanceof TypeError?'No connection to Arivien.':e.message}
+  go.disabled=false;
+}
+$('askform').onsubmit=e=>{e.preventDefault();ask($('question').value)};
+['What happened last night?','How many trucks waited today?','Any intruder this week?','What should I do when an alert comes?'].forEach(t=>{const b=el('button',t);b.type='button';b.onclick=()=>ask(t);$('tries').append(b)});
 document.querySelector('nav button').setAttribute('aria-selected',true);
 load();setInterval(load,5000);
 </script>

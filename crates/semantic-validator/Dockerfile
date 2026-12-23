@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+# Built from the repository root: docker compose build
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+# The caches are shared by all Arivien images, so the libraries compile once.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=arivien-target,target=/src/target,sharing=locked \
+    cargo build --release --locked -p semantic-validator && cp target/release/arivien-semantic-validator /arivien-semantic-validator
+
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin arivien
+COPY --from=build /arivien-semantic-validator /usr/local/bin/arivien-semantic-validator
+USER arivien
+ARG VERSION=0.4.0
+ARG COMMIT=unknown
+LABEL org.opencontainers.image.title="arivien-semantic-validator" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/arivien-semantic-validator", "--health"]
+CMD ["/usr/local/bin/arivien-semantic-validator"]

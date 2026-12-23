@@ -23,6 +23,8 @@ fn main() {
     telemetry::log(SERVICE, "info", "starting", json!({"semantics": semantics.version()}));
     telemetry::serve_metrics();
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
+    let (keep, keep_raw) = (env_num("RETAIN_DAYS", 0.0), env_num("RAW_RETAIN_DAYS", 30.0));
+    let mut next_cleaning = 0.0;
     let bus = Bus::connect(SERVICE, &[TOPIC_FRIGATE]);
 
     let publish = |e: &NormalizedEvent| {
@@ -57,6 +59,18 @@ fn main() {
                 }
             }
             bus.done(&message);
+        }
+        if now() >= next_cleaning {
+            next_cleaning = now() + 3600.0;
+            // 0 days = keep for ever
+            let before = |days: f64| (days > 0.0).then(|| now() - days * 86400.0);
+            let events = before(keep).map_or(Ok(0), |t| store.forget_before(t));
+            let messages = before(keep_raw).map_or(Ok(0), |t| raw.forget_raw_before(t));
+            match events.and_then(|e| messages.map(|m| (e, m))) {
+                Ok((0, 0)) => {}
+                Ok((events, messages)) => telemetry::log(SERVICE, "info", "old data deleted", json!({"events": events, "raw_messages": messages})),
+                Err(error) => telemetry::log(SERVICE, "error", "old data not deleted", json!({"error": error.to_string()})),
+            }
         }
         normalizer.tick(now()).iter().for_each(&publish);
     }

@@ -1,0 +1,485 @@
+//! Ask your cameras. A question finds stored events, summaries and site documents, and
+//! the answer quotes them with their references. Without a source there is no answer.
+
+pub mod eval;
+pub mod index;
+pub mod question;
+pub mod text;
+
+use chrono::{DateTime, Utc};
+use event_store::semantics::Semantics;
+use index::{local, Chunk, Filter, Index};
+use question::{within, Question};
+use semantic_validator::graph::Graph;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Instant;
+use text::{cosine, distance, stem, stems, tokens, Embedder};
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RagQuery {
+    pub text: String,
+    #[serde(default)]
+    pub filters: RagFilters,
+    /// Can only make the budget of retrievers.yaml smaller.
+    pub budget: Option<RagBudget>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RagFilters {
+    pub camera: Option<String>,
+    pub zone: Option<String>,
+    pub time_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub label: Option<String>,
+    pub site: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RagBudget {
+    pub top_k: usize,
+    pub max_rerank: usize,
+    pub max_context_tokens: usize,
+    pub max_loops: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CitationKind {
+    Event,
+    /// SEAM (MiniCPM-V): captions of redacted pictures. None exist yet.
+    Clip,
+    Document,
+    Summary,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RagCitation {
+    pub kind: CitationKind,
+    pub ref_id: String,
+    pub snippet: String,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RagAnswer {
+    pub answer: String,
+    pub citations: Vec<RagCitation>,
+    pub route: Route,
+    pub abstained: bool,
+    /// Why there is no answer: nothing_found, not_covered, private, other_site, scope_unavailable
+    pub reason: Option<&'static str>,
+    pub budget_used: RagBudget,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// Filters over the stored events.
+    Structured,
+    /// The site graph finds the zones, then filters.
+    Graph,
+    Summary,
+    Document,
+    /// Words and vectors over everything.
+    #[default]
+    Semantic,
+    /// Stopped before any search.
+    Refused,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flags {
+    pub routing: bool,
+    pub hybrid: bool,
+    pub multi_query: bool,
+    pub rag_fusion: bool,
+    pub multi_representation: bool,
+    pub summaries: bool,
+    pub rerank: bool,
+    pub self_correction: bool,
+    decomposition: bool,
+    step_back: bool,
+    hyde: bool,
+    token_level: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteWords {
+    pub document: Vec<String>,
+    pub summary: Vec<String>,
+    pub nearby: Vec<String>,
+    pub private: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub version: String,
+    pub budget: RagBudget,
+    pub min_relevance: f32,
+    pub flags: Flags,
+    pub words: RouteWords,
+    #[serde(skip)]
+    pub sentences: BTreeMap<String, String>,
+}
+
+impl Config {
+    pub fn load(dir: impl AsRef<Path>) -> Result<Self, String> {
+        fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, String> {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+        }
+        let dir = dir.as_ref();
+        let mut c: Config = read(&dir.join("retrievers.yaml"))?;
+        c.sentences = read(&dir.join("prompts/answers.yaml"))?;
+        let f = &c.flags;
+        if f.decomposition || f.step_back || f.hyde || f.token_level {
+            return Err("retrievers.yaml: decomposition, step_back, hyde and token_level are not built".into());
+        }
+        let b = c.budget;
+        if b.top_k == 0 || b.max_rerank < b.top_k || b.max_context_tokens == 0 || !(1..=5).contains(&b.max_loops) || !(0.0..=1.0).contains(&c.min_relevance) {
+            return Err("retrievers.yaml: a budget makes no sense".into());
+        }
+        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable"].iter().find(|k| !c.sentences.contains_key(**k)) {
+            Some(k) => Err(format!("answers.yaml: {k} is missing")),
+            None => Ok(c),
+        }
+    }
+
+    fn sentence(&self, reason: &str, words: &[String]) -> String {
+        self.sentences.get(reason).cloned().unwrap_or_default().replace("{words}", &words.join(", "))
+    }
+}
+
+/// May this question search this site? (own site, requested site, corpora)
+pub type Scope<'a> = dyn Fn(&str, &str, &[&str]) -> Result<bool, String> + 'a;
+
+pub struct Engine<'a> {
+    pub index: &'a Index,
+    pub semantics: &'a Semantics,
+    pub graph: &'a Graph,
+    pub config: &'a Config,
+    pub embedder: &'a dyn Embedder,
+}
+
+struct Found {
+    evidence: Vec<(f32, Chunk)>,
+    total: usize,
+    compared: usize,
+    /// Words of the question that no evidence is about.
+    missing: Vec<String>,
+}
+
+impl Engine<'_> {
+    pub fn ask(&self, query: &RagQuery, now: f64, scope: &Scope) -> Result<RagAnswer, String> {
+        let limit = self.budget(query.budget);
+        let cameras = self.index.cameras();
+        let read = |text: &str| Question::read(text, now, self.semantics, self.graph, &cameras, self.config);
+        let mut q = read(&query.text);
+        let mut used = RagBudget { max_loops: 0, ..Default::default() };
+        let own = self.semantics.site();
+        let abstain = |route, reason: &'static str, words: &[String], used| RagAnswer { answer: self.config.sentence(reason, words), citations: vec![], route, abstained: true, reason: Some(reason), budget_used: used };
+        if q.private {
+            return Ok(abstain(Route::Refused, "private", &[], used));
+        }
+        let wanted = query.filters.site.clone().or(q.site.clone()).unwrap_or_else(|| own.into());
+        match scope(own, &wanted, corpora(q.route)) {
+            Ok(true) => {}
+            Ok(false) => return Ok(abstain(Route::Refused, "other_site", &[], used)),
+            Err(_) => return Ok(abstain(Route::Refused, "scope_unavailable", &[], used)),
+        }
+        let mut found;
+        loop {
+            used.max_loops += 1;
+            let started = Instant::now();
+            found = self.search(&q, &query.filters, limit).map_err(|e| e.to_string())?;
+            event_store::telemetry::observe("rag_retrieval_latency_ms", started.elapsed().as_secs_f64() * 1000.0);
+            used.max_rerank += found.compared;
+            if !found.evidence.is_empty() || used.max_loops >= limit.max_loops || !self.config.flags.self_correction {
+                break;
+            }
+            // Nothing relevant: perhaps a typing mistake, or the answer is in a document.
+            if let Some(better) = self.repair(&q.words, &cameras) {
+                q = read(&better);
+            } else if q.route == Route::Structured && !found.missing.is_empty() {
+                q.route = Route::Document;
+            } else {
+                break;
+            }
+        }
+        if found.evidence.is_empty() {
+            let reason = if found.missing.is_empty() { "nothing_found" } else { "not_covered" };
+            return Ok(abstain(q.route, reason, &found.missing, used));
+        }
+        let mut kept: Vec<(f32, Chunk)> = vec![];
+        for (score, c) in found.evidence {
+            let more = tokens(&c.text);
+            if !kept.is_empty() && used.max_context_tokens + more > limit.max_context_tokens {
+                break;
+            }
+            used.max_context_tokens += more;
+            kept.push((score, c));
+        }
+        used.top_k = kept.len();
+        let citations = kept
+            .iter()
+            .map(|(score, c)| RagCitation {
+                kind: match c.kind.as_str() {
+                    "document" => CitationKind::Document,
+                    "summary" => CitationKind::Summary,
+                    _ => CitationKind::Event,
+                },
+                ref_id: c.ref_id.clone(), snippet: c.text.clone(), score: *score,
+            })
+            .collect();
+        Ok(RagAnswer { answer: write(&q, &kept, found.total), citations, route: q.route, abstained: false, reason: None, budget_used: used })
+    }
+
+    fn budget(&self, asked: Option<RagBudget>) -> RagBudget {
+        let most = self.config.budget;
+        asked.map_or(most, |a| RagBudget {
+            top_k: a.top_k.clamp(1, most.top_k), max_rerank: a.max_rerank.clamp(1, most.max_rerank),
+            max_context_tokens: a.max_context_tokens.clamp(1, most.max_context_tokens), max_loops: a.max_loops.clamp(1, most.max_loops),
+        })
+    }
+
+    fn filter(&self, q: &Question, extra: &RagFilters) -> Filter {
+        let g = &self.semantics.glossary;
+        let kinds = corpora(q.route).iter().map(|k| k.to_string()).collect();
+        if q.route == Route::Document {
+            // A document has no camera, zone or time: these words are looked for in its text.
+            return Filter { site: self.semantics.site().into(), kinds, ..Default::default() };
+        }
+        let one = |x: &Option<String>, or: &Option<BTreeSet<String>>| x.clone().map(|x| [x].into()).or_else(|| or.clone());
+        let labels = extra.label.as_deref().map(|l| [g.resolve(l).unwrap_or(l).to_string()].into()).unwrap_or_else(|| q.labels.clone());
+        let labels = (!labels.is_empty()).then(|| {
+            // Stored labels are words of the camera software. The glossary says what they are.
+            let mut stored = self.index.db.prepare_cached("SELECT DISTINCT label FROM chunks WHERE label IS NOT NULL").expect("fixed query");
+            let stored: Vec<String> = stored.query_map([], |r| r.get(0)).map(|r| r.flatten().collect()).unwrap_or_default();
+            stored.into_iter().filter(|l| g.resolve(l).is_some_and(|c| labels.iter().any(|wanted| g.is_a(c, wanted)))).collect()
+        });
+        Filter {
+            site: self.semantics.site().into(),
+            kinds,
+            cameras: one(&extra.camera, &q.cameras),
+            zones: one(&extra.zone, &q.zones),
+            labels,
+            event_types: q.event_types.clone(),
+            range: extra.time_range.map(|(a, b)| (a.timestamp() as f64, b.timestamp() as f64)).or(q.range),
+        }
+    }
+
+    fn search(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<Found> {
+        let f = self.filter(q, extra);
+        match q.route {
+            Route::Structured | Route::Graph => self.listed(q, &f, limit),
+            Route::Summary => self.summary(q, &f, limit),
+            _ => self.ranked(q, &f, limit),
+        }
+    }
+
+    /// Exact filters. What the filters do not explain must be in the text of the events.
+    fn listed(&self, q: &Question, f: &Filter, limit: RagBudget) -> rusqlite::Result<Found> {
+        let mut all = self.index.list(f)?;
+        if let Some(hours) = q.clock {
+            all.retain(|c| c.starts.is_some_and(|s| within(s, hours, self.semantics.timezone())));
+        }
+        // "Loading dock" also asks for the camera of that name, so its words count as known.
+        let missing: Vec<String> = q.rest.iter().filter(|w| !all.is_empty() && !all.iter().any(|c| about(c).contains(&stem(w)))).cloned().collect();
+        if !missing.is_empty() {
+            return Ok(Found { evidence: vec![], total: 0, compared: all.len().min(limit.max_rerank), missing });
+        }
+        all.retain(|c| q.rest.iter().all(|w| about(c).contains(&stem(w))));
+        let total = all.len();
+        Ok(Found { evidence: all.into_iter().take(limit.top_k).map(|c| (1.0, c)).collect(), total, compared: total.min(limit.max_rerank), missing: vec![] })
+    }
+
+    /// A finished summary of that period, and its events when they are few enough.
+    fn summary(&self, q: &Question, f: &Filter, limit: RagBudget) -> rusqlite::Result<Found> {
+        let events = self.listed(q, &Filter { kinds: vec!["event".into()], ..f.clone() }, limit)?;
+        if events.total == 0 {
+            return Ok(events);
+        }
+        let mut fits = self.index.list(&Filter { kinds: vec!["summary".into()], range: None, ..f.clone() })?;
+        let slack = 60.0;
+        fits.retain(|c| {
+            let (s, e) = (c.starts.unwrap_or_default(), c.ends.unwrap_or_default());
+            match f.range {
+                None => c.ref_id.starts_with("summary:week:"),
+                Some((from, to)) => (s - from).abs() < slack && (e - to).abs() < slack || c.ref_id.starts_with("summary:day:") && s >= from - 86400.0 && e <= to + 86400.0 && e > from && s < to,
+            }
+        });
+        // The period itself is better than its days.
+        if let Some(i) = fits.iter().position(|c| f.range.is_some_and(|(from, to)| (c.starts.unwrap_or_default() - from).abs() < slack && (c.ends.unwrap_or_default() - to).abs() < slack)) {
+            fits = vec![fits.swap_remove(i)];
+        }
+        fits.truncate(if f.range.is_none() { 1 } else { limit.top_k });
+        let total = events.total;
+        let mut evidence: Vec<_> = fits.into_iter().map(|c| (1.0, c)).collect();
+        if evidence.is_empty() || total + evidence.len() <= limit.top_k {
+            evidence.extend(events.evidence);
+        }
+        Ok(Found { evidence, total, compared: total.min(limit.max_rerank), missing: vec![] })
+    }
+
+    /// Words and vectors, joined by rank, then compared with the question once more.
+    fn ranked(&self, q: &Question, f: &Filter, limit: RagBudget) -> rusqlite::Result<Found> {
+        let flags = &self.config.flags;
+        let terms = q.terms();
+        let plain = q.words.iter().filter(|w| !text::is_stop(w)).cloned().collect::<Vec<_>>();
+        let mut variants = vec![plain.clone()];
+        if flags.multi_query {
+            for concept in &q.concepts {
+                variants.push(self.semantics.glossary.labels(concept).iter().flat_map(|l| text::words(l)).chain(q.rest.iter().cloned()).collect());
+            }
+        }
+        let mut lists = vec![];
+        for v in &variants {
+            if flags.hybrid {
+                lists.push(self.index.by_words(f, v, limit.max_rerank)?);
+            }
+            lists.push(self.index.by_vector(f, &self.embedder.embed(&v.join(" ")), flags.multi_representation, limit.max_rerank)?);
+        }
+        let mut points: BTreeMap<String, (f32, Chunk)> = BTreeMap::new();
+        for (n, list) in lists.into_iter().enumerate() {
+            for (rank, c) in list.into_iter().enumerate() {
+                // Without fusion the first list decides and the others only fill up.
+                let p = if flags.rag_fusion { 1.0 / (60.0 + rank as f32) } else { 1.0 / (1.0 + n as f32 * 1000.0 + rank as f32) };
+                points.entry(c.ref_id.clone()).and_modify(|x| x.0 = if flags.rag_fusion { x.0 + p } else { x.0.max(p) }).or_insert((p, c));
+            }
+        }
+        let mut best: Vec<(f32, Chunk)> = points.into_values().filter(|(_, c)| q.clock.is_none_or(|h| c.starts.is_none_or(|s| within(s, h, self.semantics.timezone())))).collect();
+        let order = |v: &mut Vec<(f32, Chunk)>| v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.ref_id.cmp(&b.1.ref_id)));
+        order(&mut best);
+        best.truncate(limit.max_rerank);
+        let compared = best.len();
+
+        let started = Instant::now();
+        let asked = self.embedder.embed(&plain.join(" "));
+        // Grading: what share of the question is this source about?
+        for (score, c) in &mut best {
+            let relevant = self.relevance(q, &terms, &asked, c);
+            *score = if flags.rerank || relevant < self.config.min_relevance { relevant } else { self.config.min_relevance + *score };
+        }
+        if flags.rerank {
+            order(&mut best);
+        }
+        event_store::telemetry::observe("rag_rerank_latency_ms", started.elapsed().as_secs_f64() * 1000.0);
+        best.retain(|(s, _)| *s >= self.config.min_relevance);
+        // Sources far behind the best one are noise.
+        let top = best.first().map_or(0.0, |b| b.0);
+        best.retain(|(s, _)| *s >= top * 0.75);
+        let missing = if best.is_empty() { plain } else { vec![] };
+        let total = best.len();
+        best.truncate(limit.top_k);
+        Ok(Found { evidence: best, total, compared, missing })
+    }
+
+    fn relevance(&self, q: &Question, terms: &[String], asked: &[f32], c: &Chunk) -> f32 {
+        if terms.is_empty() {
+            return 0.0;
+        }
+        let has = about(c);
+        // A word counts when the source has it, or another word for the same thing.
+        let same = |t: &String| q.concepts.iter().map(|k| self.semantics.glossary.labels(k)).any(|labels| {
+            let labels: Vec<BTreeSet<String>> = labels.iter().map(|l| stems(l).into_iter().collect()).collect();
+            labels.iter().any(|l| l.contains(t)) && labels.iter().any(|l| !l.is_empty() && l.is_subset(&has))
+        });
+        // "cleaner" and "cleaning" begin alike: worth less than the same word.
+        let alike = |t: &String| t.len() >= 5 && has.iter().any(|h| h.len() >= 5 && h.get(..5) == t.get(..5));
+        let worth = |t: &String| if has.contains(t) || same(t) { 1.0 } else if alike(t) { 0.7 } else { 0.0 };
+        let covered = terms.iter().map(worth).sum::<f32>() / terms.len() as f32;
+        let head: BTreeSet<String> = stems(c.text.split(':').next().unwrap_or_default()).into_iter().collect();
+        let in_head = terms.iter().filter(|t| head.contains(*t)).count() as f32 / terms.len() as f32;
+        0.7 * covered + 0.15 * in_head + 0.15 * cosine(asked, &self.embedder.embed(&c.text)).max(0.0)
+    }
+
+    /// Replaces words that nobody knows by the nearest word that is known.
+    fn repair(&self, words: &[String], cameras: &[String]) -> Option<String> {
+        let g = &self.semantics.glossary;
+        let mut known: BTreeSet<String> = self.semantics.zones().flat_map(|(z, _)| text::words(&z.replace('_', " "))).chain(cameras.iter().flat_map(|c| text::words(c))).collect();
+        known.extend(g.words().flat_map(text::words));
+        known.extend(self.config.words.document.iter().chain(&self.config.words.summary).flat_map(|w| text::words(w)));
+        known.extend(["yesterday", "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "night", "week", "camera"].map(String::from));
+        let stems: BTreeSet<String> = known.iter().map(|w| stem(w)).collect();
+        let mut changed = false;
+        let better = words.iter().map(|w| {
+            if w.len() < 4 || text::is_stop(w) || stems.contains(&stem(w)) {
+                return w.clone();
+            }
+            let most = if w.len() >= 7 { 2 } else { 1 };
+            let near = known.iter().map(|k| (distance(w, k), k)).filter(|(d, k)| *d <= most && k.len() >= 4).min();
+            near.map_or_else(|| w.clone(), |(_, k)| {
+                changed = true;
+                k.clone()
+            })
+        });
+        let better = better.collect::<Vec<_>>().join(" ");
+        changed.then_some(better)
+    }
+
+    /// For questions about this answer later. Kept in the index file, on site.
+    pub fn record(&self, question: &str, a: &RagAnswer) {
+        use event_store::telemetry::add;
+        let route = event_store::tag(&a.route);
+        add("rag_queries_total", "route", &route, 1.0);
+        if let Some(reason) = a.reason {
+            add("rag_abstain_total", "reason", reason, 1.0);
+        }
+        for c in &a.citations {
+            add("rag_citations_total", "kind", &event_store::tag(&c.kind), 1.0);
+        }
+        let refs: Vec<&str> = a.citations.iter().map(|c| c.ref_id.as_str()).collect();
+        let _ = self.index.db.execute(
+            "INSERT INTO questions VALUES(?1,?2,?3,?4,?5,?6)",
+            rusqlite::params![event_store::now(), text::mask(question), route, a.abstained, a.reason, serde_json::json!(refs).to_string()],
+        );
+    }
+
+    pub fn timezone(&self) -> chrono_tz::Tz {
+        self.semantics.timezone()
+    }
+}
+
+fn corpora(route: Route) -> &'static [&'static str] {
+    match route {
+        Route::Structured | Route::Graph => &["event"],
+        Route::Summary => &["event", "summary"],
+        Route::Document => &["document"],
+        Route::Semantic | Route::Refused => &["event", "document"],
+    }
+}
+
+fn about(c: &Chunk) -> BTreeSet<String> {
+    stems(&format!("{} {}", c.text, c.synonyms)).into_iter().collect()
+}
+
+/// The answer is the evidence, word for word, with its reference. Nothing is added but the
+/// number of events. SEAM (language model): a local model may write this instead, and
+/// every sentence must keep its reference.
+fn write(q: &Question, kept: &[(f32, Chunk)], total: usize) -> String {
+    let line = |c: &Chunk| format!("{} [{}]", c.text, c.ref_id);
+    let events = kept.iter().filter(|(_, c)| c.kind == "event").count();
+    let mut out: Vec<String> = kept.iter().filter(|(_, c)| c.kind != "event").map(|(_, c)| line(c)).collect();
+    if events > 0 && matches!(q.route, Route::Structured | Route::Graph) {
+        let cameras: BTreeSet<_> = kept.iter().filter_map(|(_, c)| c.camera.as_deref()).collect();
+        let on = if cameras.len() > 1 { format!(" on the cameras {}", cameras.into_iter().collect::<Vec<_>>().join(", ")) } else { String::new() };
+        out.push(match (total, events) {
+            (1, _) => "1 event:".into(),
+            (t, e) if t == e => format!("{t} events{on}, newest first:"),
+            (t, e) => format!("{t} events. The newest {e}{on}:"),
+        });
+    }
+    out.extend(kept.iter().filter(|(_, c)| c.kind == "event").map(|(_, c)| format!("- {}", line(c))));
+    out.join("\n")
+}
+
+/// "Tue 22 Dec 2026 23:14" in the time of the site.
+pub fn clock(t: f64, tz: chrono_tz::Tz) -> String {
+    local(t, tz).format("%a %-d %b %Y %H:%M").to_string()
+}

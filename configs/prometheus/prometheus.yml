@@ -3,6 +3,6 @@ rule_files: [alerts.yml]
 scrape_configs:
   - job_name: arivien
     static_configs:
-      - targets: ["arivien-normalizer:9100", "arivien-guardrails:9100", "arivien-harness:9100", "arivien-console:9100", "arivien-notifier:9100"]
+      - targets: ["arivien-normalizer:9100", "arivien-guardrails:9100", "arivien-harness:9100", "arivien-console:9100", "arivien-notifier:9100", "arivien-semantic-validator:9100", "arivien-rag:9100", "arivien-rag-indexer:9100"]
   - job_name: traces
     static_configs: [{ targets: ["otel-collector:8889"] }]

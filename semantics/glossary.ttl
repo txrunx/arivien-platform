@@ -1,0 +1,43 @@
+# Business words and what they mean. The only place where a word becomes a concept:
+# the normalizer, the questions and the validator all read this file.
+@prefix arv:  <https://arivien.local/ns#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+
+arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.0.0" .
+
+# ---- what a camera sees. The words include Frigate's own labels ----
+arv:Person a skos:Concept ; skos:prefLabel "person"@en ;
+  skos:altLabel "people"@en, "persons"@en, "somebody"@en, "someone"@en, "anybody"@en, "anyone"@en, "man"@en, "woman"@en, "visitor"@en .
+arv:Vehicle a skos:Concept ; skos:prefLabel "vehicle"@en ; skos:altLabel "vehicles"@en .
+arv:Car a skos:Concept ; skos:prefLabel "car"@en ; skos:altLabel "cars"@en ; skos:broader arv:Vehicle .
+arv:Truck a skos:Concept ; skos:prefLabel "truck"@en ; skos:altLabel "trucks"@en, "lorry"@en, "lorries"@en ; skos:broader arv:Vehicle .
+arv:Bus a skos:Concept ; skos:prefLabel "bus"@en ; skos:altLabel "buses"@en ; skos:broader arv:Vehicle .
+arv:Bicycle a skos:Concept ; skos:prefLabel "bicycle"@en ; skos:altLabel "bike"@en, "bikes"@en, "bicycles"@en .
+arv:Animal a skos:Concept ; skos:prefLabel "animal"@en ; skos:altLabel "animals"@en .
+arv:Dog a skos:Concept ; skos:prefLabel "dog"@en ; skos:altLabel "dogs"@en ; skos:broader arv:Animal .
+arv:Cat a skos:Concept ; skos:prefLabel "cat"@en ; skos:altLabel "cats"@en ; skos:broader arv:Animal .
+
+# ---- what happened ----
+arv:UnauthorizedPresence a skos:Concept ; skos:prefLabel "unauthorized presence"@en ;
+  skos:altLabel "unauthorised presence"@en, "intruder"@en, "intruders"@en, "intrusion"@en, "break-in"@en, "trespasser"@en, "trespassing"@en, "burglar"@en ;
+  skos:exactMatch arv:unauthorized_presence .
+arv:PotentialConcealment a skos:Concept ; skos:prefLabel "potential concealment"@en ;
+  skos:altLabel "concealment"@en, "pickup"@en, "shoplifting"@en, "long stay at valuable goods"@en ;
+  skos:exactMatch arv:potential_concealment .
+arv:Loitering a skos:Concept ; skos:prefLabel "loitering"@en ;
+  skos:altLabel "loiter"@en, "loiterer"@en, "hanging around"@en, "lingering"@en ; skos:exactMatch arv:loitering .
+arv:VehicleDwell a skos:Concept ; skos:prefLabel "vehicle dwell"@en ;
+  skos:altLabel "dwell"@en, "vehicle dwell anomaly"@en, "waiting truck"@en ; skos:exactMatch arv:vehicle_dwell .
+arv:PersonPresence a skos:Concept ; skos:prefLabel "person presence"@en ; skos:exactMatch arv:person_presence .
+
+# ---- places ----
+arv:RestrictedZone a skos:Concept ; skos:prefLabel "restricted area"@en ;
+  skos:altLabel "restricted zone"@en, "closed area"@en, "forbidden area"@en, "unauthorized zone"@en .
+arv:HighValueZone a skos:Concept ; skos:prefLabel "high value area"@en ; skos:altLabel "valuable goods"@en, "expensive goods"@en .
+arv:PublicZone a skos:Concept ; skos:prefLabel "public area"@en ; skos:altLabel "front door"@en, "doorway"@en .
+arv:LoadingZone a skos:Concept ; skos:prefLabel "loading area"@en ; skos:altLabel "loading bay"@en, "bay"@en .
+
+# ---- time ----
+arv:AfterHours a skos:Concept ; skos:prefLabel "after-hours"@en ;
+  skos:altLabel "after hours"@en, "outside opening hours"@en, "when closed"@en, "after closing"@en .

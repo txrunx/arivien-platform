@@ -1,6 +1,6 @@
 # May the agent use this tool? input: {"tool": "zone_history"}
-# The same answers come from crates/harness/src/policy.rs in v0.1, from the same
-# list (policies/policy.json). SEAM: later the harness asks OPA at request time.
+# The harness asks this at run time. It also reads the same list by itself, and the
+# stricter answer counts, so an OPA with an old list cannot allow more.
 package arivien.tools
 
 import rego.v1

@@ -1,6 +1,6 @@
 //! What a tool call may do. The agent proposes, this decides.
-//! SEAM (OPA runtime): `Policy::tool` and `Policy::high_risk` answer from the same
-//! policies/policy.json as policies/rego/*.rego. A call to OPA replaces them.
+//! OPA answers the same questions from the same policies/policy.json (policies/rego), and
+//! the stricter of the two answers counts.
 
 use event_store::EventType;
 use serde::Deserialize;
@@ -16,7 +16,9 @@ pub enum Risk {
     Critical,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// From harmless to strict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Allow,
     NeedsApproval,
@@ -31,6 +33,9 @@ pub struct Policy {
     pub procedural_version: String,
     high_risk_events: BTreeSet<EventType>,
     tools: BTreeMap<String, Risk>,
+    /// Read by OPA: what a question may search.
+    #[serde(rename = "corpora")]
+    _corpora: Vec<String>,
 }
 
 impl Policy {

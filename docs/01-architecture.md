@@ -1,6 +1,16 @@
 # Arivien Platform: architecture
 
-Version 0.2.0. **Later** means planned, with a seam in the code, and not running today.
+**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.4.0.
+**Does not cover:** details of each part ([03-system-design.md](03-system-design.md)) and what is
+missing ([00-coverage.md](00-coverage.md)). **Later** means planned and not running today.
+
+**Contents:** [1.1 Purpose & constraints](#11-purpose--constraints) · [1.2 Layer map](#12-layer-map) · [1.3 Canonical data flow](#13-canonical-data-flow) · [1.4 Knowledge plane](#14-knowledge-plane) · [1.5 Deployment topologies](#15-deployment-topologies) · [1.6 ADR table](#16-adr-table) · [1.7 Network and trust boundaries](#17-network-and-trust-boundaries)
+
+| You are | Read |
+|---|---|
+| Installer | 1.2, 1.5 |
+| Engineer | all, then [03](03-system-design.md) |
+| Security reviewer | 1.1, 1.6, 1.7, then [SECURITY.md](../SECURITY.md) |
 
 ## 1.1 Purpose & constraints
 
@@ -17,6 +27,8 @@ businesses. It runs on the customer's own computer.
 8. The agent proposes, the policy decides, the harness executes.
 9. The cloud is optional and gets selected metadata only. Phone messages pass the same gate.
 10. Everything runs in containers.
+11. Formal rules (SHACL) and permissions (OPA) are separate, and both must agree.
+12. An answer to a question names its sources, or says "I do not know".
 
 ## 1.2 Layer map
 
@@ -32,8 +44,12 @@ flowchart TB
       norm["arivien-normalizer<br/>L1 normalization"]
       guard["arivien-guardrails<br/>L2 fixed rules, redaction"]
       harness["arivien-harness<br/>L3 agent loop, XC-2 tools"]
+      valid["arivien-semantic-validator<br/>SHACL, ontology"]
+      opa["opa<br/>L0 permissions"]
+      ix["arivien-rag-indexer"]
+      rag["arivien-rag<br/>XC-3 questions with sources"]
       store[("arivien-store<br/>XC-1 memory, KP-2 graph views")]
-      sem[/"semantics/*.yaml<br/>KP-1 meaning"/]
+      sem[/"semantics/<br/>KP-1 meaning, KP-2 ontology"/]
       pol[/"policies/<br/>L0 policy"/]
     end
     subgraph obs["network arivien-obs, no internet"]
@@ -48,28 +64,35 @@ flowchart TB
   cam --> frigate --> mqtt
   mqtt -->|frigate/events| norm -->|normalized| guard -->|guarded| harness
   sem --> norm & guard
-  pol --> harness
+  pol --> opa & valid
+  guard & harness -->|"does it make sense?"| valid
+  harness & rag -->|"is it allowed?"| opa
+  store --> ix --> rag
+  harness -->|"what happened before?"| rag
   norm & guard & harness --> store
   harness -->|pending, notify| notifier --> phone --> person
   store --> console -->|reminder| notifier
-  caddy --> console
+  caddy --> console -->|"Ask"| rag
   norm & guard & harness -.-> watch
   person --> caddy --> watch
 ```
 
-The arrows between the Rust services all go through `mosquitto`.
+Events and alerts go through `mosquitto`. Only questions with a direct answer (to
+`arivien-semantic-validator`, `opa` and `arivien-rag`) go over HTTP inside `arivien-core`.
 
-| ID | Layer | In v0.2 |
+| ID | Layer | In v0.4 |
 |---|---|---|
 | L3 | Approval by a person | `arivien-console`, signed answers |
-| L0 | Scope and policy | `policies/policy.json`, Rego twins with tests |
+| L0 | Scope and policy | `opa` with `policies/rego`, list in `policies/policy.json` |
 | L1 | Normalization and ontology | `arivien-normalizer` |
-| KP-1 | Semantic layer | `semantics/*.yaml` |
-| KP-2 | Knowledge graph | SQL views `kg_nodes`, `kg_edges` |
+| KP-1 | Semantic layer | `semantics/*.yaml`, glossary `glossary.ttl` (SKOS) |
+| KP-2 | Knowledge graph | Ontology (OWL), site graph (RDF), SQL views `kg_nodes`, `kg_edges` |
 | L2 | Guardrails | `arivien-guardrails` |
 | L3 | Agent and harness | `arivien-harness` with a mock planner |
 | XC-1 | Memory | Five tiers, see 3.7 |
-| XC-2 | Tooling | Risk classes and policy in the harness |
+| XC-2 | Tooling | Risk classes, argument schemas, check before each tool |
+| XC-3 | Questions with sources | `arivien-rag`, `arivien-rag-indexer`, see [06-rag.md](06-rag.md) |
+| Shell | Formal checks | `arivien-semantic-validator` with `policies/shacl` |
 | L4 | Data, security, observability | SQLite, broker rights, metrics, traces |
 | PS | Production system | Budgets, queues in the broker, drift alert, golden set |
 
@@ -85,12 +108,15 @@ sequenceDiagram
   F->>N: frigate/events (new, update, end)
   Note over N: follow the object, count time, find its meaning
   N->>G: NormalizedEvent with trace_id and raw_payload
-  Note over G: rules, then remove raw_payload
+  Note over G: rules, remove raw_payload,<br/>then the shapes (SHACL)
   G->>H: decision and redacted event
-  Note over H: only pass goes on
+  Note over H: only pass goes on.<br/>Each tool: arguments, shapes, OPA
   H->>P: alert, on the phone and on the screen
   P->>H: answer, signed and stored
 ```
+
+A question takes another way: screen, `arivien-rag`, OPA, index, answer with sources. It
+reads and never changes anything.
 
 Each stage stores its result first or holds the event, and uses the same `trace_id`.
 
@@ -100,17 +126,23 @@ The semantic layer says what things mean: which zones are restricted, how long l
 takes. The graph says what happened: event X occurred in zone Y, alert Z was raised by it.
 The rules use the first. The agent asks both through narrow tools, never with SQL.
 
+From word to action: `lorry` is the concept `Truck` (SKOS), a truck is a vehicle (OWL), the loading
+dock is in the site `main` (RDF), and a notification about a high-risk event needs an approval
+(SHACL). `make trace EVENT=...` prints this way for one event.
+
 ## 1.5 Deployment topologies
 
 | Topology | Profiles | State |
 |---|---|---|
-| Local, one site | `core`, `frigate`, `obs` | v0.2 |
+| Local, one site | `core`, `frigate`, `obs` | Works |
 | Local plus metadata in the cloud | also `cloud-gateway` | **Later.** The gate exists and is tested |
 | Several sites | Each site as above, one cloud overview | **Later** |
 
 Each site works alone. Losing the internet does not stop alerts on site.
 
 ## 1.6 ADR table
+
+Numbers 1 to 15 are from version 0.2, the others from 0.4.
 
 | No. | Decision | Why | Price |
 |---|---|---|---|
@@ -122,22 +154,30 @@ Each site works alone. Losing the internet does not stop alerts on site.
 | 6 | Raw messages in a separate volume | The harness cannot read names by mistake | Two files to back up |
 | 7 | Everything in Docker Compose, pinned by digest | Same result on every site, easy return to an old version | Updates are a deliberate step |
 | 8 | At-least-once delivery, confirmed after the work | Nothing is lost while a service is down | Repeats must be recognised |
-| 9 | Policy list as JSON, read by Rust and by Rego | One list, two readers | Logic exists twice until OPA runs |
+| 9 | Policy list as JSON, read by Rust and by OPA | The stricter answer counts, so one broken reader cannot allow anything | The logic exists twice |
 | 10 | Knowledge graph as SQL views | Cannot differ from the facts | No graph search language |
 | 11 | Budgets used up means a person decides | A stopped agent never hides an alert | More work for people when budgets are too small |
 | 12 | Traces sent with a few lines of own code | No large library | Only simple spans |
 | 13 | Phone service apart from the approval screen | The part with internet has no database, the part with the database has no internet | Two small services |
 | 14 | Caddy proves itself to the console with a key | No service inside, and no agent, can approve an alert | One more secret |
 | 15 | Approval only on the site's own screen, not in the chat app | Nobody outside can answer through ntfy or Telegram | The phone must reach the site |
+| 16 | ADR-11 of the plan: formal shell (SKOS, OWL, RDF, SHACL) beside OPA | OPA says who may do what. SHACL says whether the data makes sense. Neither can do the other's work | One more service, two languages for rules |
+| 17 | Validator in Rust, with the part of SHACL and OWL-RL that our files use | Under 1 ms for a check, 3 MB of memory, no Python | Not a full SHACL engine. An unknown constraint stops the service instead of being ignored |
+| 18 | RAG store: SQLite with FTS5, vectors compared one by one | One file, nothing to look after, exact results | Slower from about 100,000 entries, not measured |
+| 19 | Vectors from words and letters, no trained model | Nothing to download, same result everywhere | No knowledge of meaning. The glossary must have the words |
+| 20 | RAG belongs to the profile `core` | The agent uses it, and people need it every day | Two more services, about 5 MB of memory together |
+| 21 | One crate and one image for index, answers and evaluation | They must use the same words and vectors | - |
+| 22 | Caddy belongs to `core` | Without a login nobody may answer an alert | - |
+| 23 | A camera hangs in one zone but may see several | One picture often shows two areas, and that is correct | The plan asked for one zone per camera |
 
 ## 1.7 Network and trust boundaries
 
 | Network | Members | Internet |
 |---|---|---|
 | `arivien-edge` | `frigate`, `mosquitto`, `caddy` | Yes, Frigate must reach cameras |
-| `arivien-core` | `mosquitto`, five Rust services, `mock-camera`, `mosquitto-sub` | No |
+| `arivien-core` | `mosquitto`, five pipeline services, `arivien-semantic-validator`, `opa`, `arivien-rag`, test services | No |
 | `arivien-front` | `caddy`, `arivien-console` | No |
-| `arivien-obs` | five Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
+| `arivien-obs` | all Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
 | `arivien-cloud-egress` | `arivien-notifier`, later `arivien-gateway`; `phone-stub` in tests | Yes |
 
 `arivien-store` has no network at all. Caddy is on `arivien-edge` because a published port
@@ -147,7 +187,8 @@ needs a network that is not internal.
 |---|---|
 | Camera to site | Own camera network, to be set up on site |
 | Raw to redacted | Guardrails remove `raw_payload`. Broker rights and volumes keep it away from the harness |
-| Decision to action | Tool policy, approval by a person |
+| Decision to action | Shapes, OPA and an approval by a person |
+| Question to data | OPA scope rule. `arivien-rag` sees the index, not the event store |
 | Site to people | Caddy with TLS and a login |
 | Site to phone service | `cloud_gate`: an allow-list. Zone and camera only with `PHONE_DETAILS=on` |
 | Site to cloud | The same gate. Later |

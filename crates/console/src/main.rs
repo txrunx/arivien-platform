@@ -1,7 +1,7 @@
 //! arivien-console: the approval screen, and reminders for alerts nobody answered.
 
 use console::{audit, handle, Keys, Reply, Request};
-use event_store::{bus::Bus, env, env_num, now, telemetry, Store, TOPIC_PHONE, TOPIC_REMINDER};
+use event_store::{bus::Bus, env, env_num, now, telemetry, web, Store, TOPIC_PHONE, TOPIC_REMINDER};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
@@ -25,6 +25,11 @@ fn main() {
         println!("{all} answers, {} changed afterwards", bad.len());
         bad.iter().for_each(|k| println!("CHANGED {k}"));
         std::process::exit(i32::from(!bad.is_empty()));
+    }
+    if std::env::args().nth(1).as_deref() == Some("--trace") {
+        let found = store.trace(&std::env::args().nth(2).expect("which event?")).expect("event store");
+        println!("{}", serde_json::to_string_pretty(&found).expect("plain data"));
+        std::process::exit(i32::from(found.is_empty()));
     }
     let remind_after = env_num("REMIND_AFTER_S", 300.0);
     telemetry::log(SERVICE, "info", "starting", json!({"remind_after_s": remind_after}));
@@ -69,7 +74,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
             from_page: header("X-Arivien-Action") == "1" && readable,
             body: &body,
         },
-        store, keys, phone,
+        store, keys, phone, &|q| web::post(&format!("{}/query", web::url("RAG_URL", "http://arivien-rag:8080")), &json!({ "text": q }), Duration::from_secs(5)),
     );
     let (status, kind, text) = match reply {
         Reply::Page(html) => (200, "text/html; charset=utf-8", html.to_string()),

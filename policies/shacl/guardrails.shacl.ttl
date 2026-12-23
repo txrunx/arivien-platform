@@ -1,0 +1,40 @@
+# What must be true before an alert or a tool call goes on. The numbers here are the
+# lowest that semantics/thresholds.yaml may ever allow, not the ones used every day.
+@prefix arv: <https://arivien.local/ns#> .
+@prefix sh:  <http://www.w3.org/ns/shacl#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+arv:shapes owl:versionInfo "shapes-1.0.0" .
+
+arv:UnauthorizedPresenceShape a sh:NodeShape ; sh:targetClass arv:UnauthorizedPresence ;
+  sh:property [ sh:path arv:score ; sh:minCount 1 ; sh:minInclusive 0.5 ; sh:message "unauthorized presence needs a score of 0.5 or more" ] ;
+  sh:property [ sh:path arv:durationSeconds ; sh:minCount 1 ; sh:minInclusive 5.0 ; sh:message "unauthorized presence needs 5 seconds or more" ] ;
+  sh:property [ sh:path arv:occurredIn ; sh:minCount 1 ; sh:class arv:RestrictedZone ; sh:message "unauthorized presence needs a restricted zone" ] .
+
+arv:HighRiskApprovalShape a sh:NodeShape ; sh:targetClass arv:Alert ;
+  sh:message "a high-risk alert must wait for a person" ;
+  sh:or (
+    [ sh:not [ sh:path arv:about ; sh:class arv:HighRiskEvent ] ]
+    [ sh:path arv:requiresHumanApproval ; sh:hasValue true ]
+  ) .
+
+arv:LifecycleShape a sh:NodeShape ; sh:targetClass arv:Event ;
+  sh:property [ sh:path arv:startTime ; sh:lessThanOrEquals arv:endTime ; sh:message "an event cannot end before it starts" ] .
+
+arv:PiiRedactionShape a sh:NodeShape ; sh:targetClass arv:AgentPayload ;
+  sh:property [ sh:path arv:rawPayload ; sh:maxCount 0 ; sh:message "the raw camera message must not reach the agent" ] ;
+  sh:property [ sh:path arv:snapshotRef ; sh:maxCount 0 ; sh:message "a picture that is not redacted must not reach the agent" ] .
+
+# A Frigate camera often sees several zones, so "one zone for each camera" would refuse
+# normal sites. What must be unique is the place where the camera hangs.
+arv:CameraZoneShape a sh:NodeShape ; sh:targetClass arv:Camera ;
+  sh:property [ sh:path arv:hangsIn ; sh:maxCount 1 ; sh:message "a camera hangs in one zone only" ] .
+arv:ZoneOverlapShape a sh:NodeShape ; sh:targetClass arv:Zone ;
+  sh:property [ sh:path arv:overlaps ; sh:disjoint arv:separateFrom ; sh:message "zones that are declared separate must not overlap" ] .
+
+arv:NotificationGateShape a sh:NodeShape ; sh:targetClass arv:SendNotification ;
+  sh:message "a notification about a high-risk event needs an approval first" ;
+  sh:or (
+    [ sh:not [ sh:path arv:about ; sh:class arv:HighRiskEvent ] ]
+    [ sh:path arv:approvedBy ; sh:minCount 1 ]
+  ) .

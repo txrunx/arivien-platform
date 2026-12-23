@@ -15,10 +15,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends procps sqlite3 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin arivien \
- && install -d -o arivien -g arivien -m 0750 /data /raw /backup
+ && install -d -o arivien -g arivien -m 0750 /data /raw /backup /index
 COPY --from=build /arivien-harness /usr/local/bin/arivien-harness
 USER arivien
-ARG VERSION=0.2.0
+ARG VERSION=0.4.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-harness" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 # The process runs, and it heard from the broker within the last minute.

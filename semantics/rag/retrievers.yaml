@@ -1,0 +1,32 @@
+# How questions are answered. Every flag has a row in docs/00-coverage.md and a line in
+# the table that `make rag-eval` prints.
+version: "rag-1.0.0"
+
+budget:                       # the most that one question may use
+  top_k: 5                    # sources in an answer
+  max_rerank: 30              # candidates that are compared
+  max_context_tokens: 1200    # text that is read for the answer
+  max_loops: 2                # tries, the first one included
+min_relevance: 0.45           # below this the answer is: I do not know
+
+flags:
+  routing: true               # choose a way by the kind of question
+  hybrid: true                # words and vectors, not vectors alone
+  multi_query: false          # also ask with the other words of the glossary. Off: no gain measured
+  rag_fusion: true            # join the lists by rank
+  multi_representation: true  # index the synonyms next to the sentence
+  summaries: true             # days, nights and weeks
+  rerank: true                # compare question and source once more
+  self_correction: true       # repair typing mistakes and try again, once
+  # Not built: they need a language model. `true` stops the service at its start.
+  decomposition: false
+  step_back: false
+  hyde: false
+  token_level: false
+
+words:                        # they choose the way
+  document: [policy, policies, rule, rules, procedure, procedures, allowed, permitted, document, documents, handbook, contact, "opening hours", "closing time", holiday, holidays, keyholder, "what should", "how do", "who may", "who can", "may i", "phone number"]
+  summary: [summary, summarize, summarise, overview, recap, "what happened", "anything happen", "anything happened", "what went on"]
+  nearby: ["next to", near, nearby, beside, "close to", adjacent]
+  # Arivien does not know these things and must not pretend to.
+  private: [name, names, named, face, faces, plate, plates, identity, raw, payload, snapshot, password]

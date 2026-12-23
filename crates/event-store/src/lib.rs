@@ -4,8 +4,11 @@
 
 pub mod bus;
 pub mod cloud_gate;
+pub mod gates;
+pub mod glossary;
 pub mod semantics;
 pub mod telemetry;
+pub mod web;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -117,6 +120,9 @@ pub struct GuardrailDecision {
     pub reason: String,
     pub rules: Vec<RuleResult>,
     pub semantics_version: String,
+    /// The stored sh:ValidationReport. None when the validator did not answer.
+    #[serde(default)]
+    pub shacl_report_id: Option<String>,
     pub decided_at: f64,
 }
 
@@ -125,6 +131,8 @@ pub struct GuardrailDecision {
 pub struct GuardedEvent {
     pub decision: GuardrailDecision,
     pub event: NormalizedEvent,
+    #[serde(default)]
+    pub shacl_report: Option<Value>,
 }
 
 pub fn now() -> f64 {
@@ -163,6 +171,15 @@ CREATE INDEX IF NOT EXISTS alerts_topic ON alerts(topic, created_at);
 -- One answer for each alert, never changed. The signature covers the payload.
 CREATE TABLE IF NOT EXISTS approvals(
   event_key TEXT PRIMARY KEY, person TEXT NOT NULL, verdict TEXT NOT NULL, decided_at REAL NOT NULL, payload TEXT NOT NULL, signature TEXT NOT NULL);
+-- What the semantic validator was asked and what it said. Stage: event, tool1..n, alert.
+CREATE TABLE IF NOT EXISTS shacl_reports(
+  report_id TEXT PRIMARY KEY, event_key TEXT NOT NULL, stage TEXT NOT NULL, conforms INTEGER NOT NULL, checked_at REAL NOT NULL,
+  data TEXT NOT NULL, report TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS shacl_event ON shacl_reports(event_key, checked_at);
+-- Every tool the agent asked for, also those that did not run.
+CREATE TABLE IF NOT EXISTS tool_calls(
+  event_key TEXT NOT NULL, step INTEGER NOT NULL, tool TEXT NOT NULL, outcome TEXT NOT NULL, called_at REAL NOT NULL, payload TEXT NOT NULL,
+  PRIMARY KEY(event_key, step));
 CREATE TABLE IF NOT EXISTS reminders(event_key TEXT PRIMARY KEY, sent_at REAL NOT NULL);
 -- Virtual knowledge graph (A-Box) over the same rows. The T-Box is semantics/*.yaml.
 CREATE VIEW IF NOT EXISTS kg_nodes AS
@@ -188,7 +205,7 @@ pub fn title(event_type: &str) -> &'static str {
     match event_type {
         "unauthorized_presence" => "Person in a closed area",
         "potential_concealment" => "Long stay at valuable goods",
-        "loitering" => "Person waits at the entrance",
+        "loitering" => "Person stays for a long time",
         "vehicle_dwell" => "Vehicle waits at the dock",
         _ => "New alert",
     }
@@ -277,6 +294,13 @@ impl Store {
         self.db.query_row(sql, [TOPIC_PENDING], |r| r.get(0))
     }
 
+    /// Events that could not be judged. Nobody gets an alert for them, so people must know.
+    pub fn held_since(&self, time: f64) -> rusqlite::Result<(u32, Option<String>)> {
+        let sql = "SELECT COUNT(*), (SELECT json_extract(payload,'$.reason') FROM decisions WHERE decision='hold' AND decided_at>=?1 ORDER BY decided_at DESC LIMIT 1)
+                   FROM decisions WHERE decision='hold' AND decided_at>=?1";
+        self.db.query_row(sql, [time], |r| Ok((r.get(0)?, r.get(1)?)))
+    }
+
     /// An alert that waits for a person.
     pub fn pending_alert(&self, key: &str) -> rusqlite::Result<Option<Value>> {
         let found: Option<String> = self.db.query_row("SELECT payload FROM alerts WHERE event_key=?1 AND topic=?2", [key, TOPIC_PENDING], |r| r.get(0)).optional()?;
@@ -319,6 +343,75 @@ impl Store {
             params![e.zone, e.event_type.name(), e.key(), e.started_at - within_s, e.started_at],
             |r| r.get(0),
         )
+    }
+
+    /// Returns the id of the report.
+    pub fn save_shacl(&self, event_key: &str, stage: &str, data: &Value, r: &gates::ShaclReport) -> rusqlite::Result<String> {
+        let id = format!("{event_key}:{stage}");
+        self.db.execute(
+            "INSERT OR REPLACE INTO shacl_reports VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![id, event_key, stage, r.conforms, now(), data.to_string(), r.report.to_string()],
+        )?;
+        Ok(id)
+    }
+
+    pub fn save_tool_call(&self, event_key: &str, step: usize, tool: &str, outcome: &str, payload: &Value) -> rusqlite::Result<()> {
+        let sql = "INSERT OR REPLACE INTO tool_calls VALUES(?1,?2,?3,?4,?5,?6)";
+        self.db.execute(sql, params![event_key, step as i64, tool, outcome, now(), payload.to_string()])?;
+        Ok(())
+    }
+
+    /// The semantic trace of one event: which word became which concept and class, where
+    /// it is in the graph, what the shapes said, what the agent did, what a person said.
+    pub fn trace(&self, event_id: &str) -> rusqlite::Result<Vec<Value>> {
+        let parse = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+        let mut events = self.db.prepare(
+            "SELECT e.event_key, e.payload, d.payload, a.topic, p.payload FROM events e LEFT JOIN decisions d USING(event_key)
+             LEFT JOIN alerts a USING(event_key) LEFT JOIN approvals p USING(event_key) WHERE e.event_id=?1 OR e.event_key=?1 ORDER BY e.event_key",
+        )?;
+        let rows = events.query_map([event_id], |r| Ok((r.get::<_, String>(0)?, parse(r.get(1)?), parse(r.get(2)?), r.get::<_, Option<String>>(3)?, parse(r.get(4)?))))?;
+        let mut out = vec![];
+        for row in rows {
+            let (key, event, decision, topic, answer) = row?;
+            let mut q = self.db.prepare("SELECT stage, conforms, data, report FROM shacl_reports WHERE event_key=?1 ORDER BY checked_at, stage")?;
+            let reports = q.query_map([&key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, parse(r.get(2)?), parse(r.get(3)?))))?.collect::<Result<Vec<_>, _>>()?;
+            let mut q = self.db.prepare("SELECT tool, outcome, payload FROM tool_calls WHERE event_key=?1 ORDER BY step")?;
+            let calls = q.query_map([&key], |r| Ok(serde_json::json!({"tool": r.get::<_, String>(0)?, "outcome": r.get::<_, String>(1)?, "detail": parse(r.get(2)?)})))?;
+            let calls = calls.collect::<Result<Vec<_>, _>>()?;
+            let node = reports.iter().find(|r| r.0 == "event").map(|r| r.2.clone()).unwrap_or_default();
+            let checks: Vec<_> = reports.iter().map(|(stage, conforms, _, report)| {
+                let messages: Vec<_> = report["sh:result"].as_array().into_iter().flatten().map(|r| r["sh:resultMessage"].clone()).collect();
+                serde_json::json!({"stage": stage, "conforms": conforms, "messages": messages, "version": report["arv:version"]})
+            }).collect();
+            out.push(serde_json::json!({
+                "event_key": key, "trace_id": event["trace_id"],
+                "glossary": {"word": event["label"], "concept": node["labelConcept"]["@id"]},
+                "ontology_class": node["@type"][0], "graph": {"event": node["@id"], "zone": node["occurredIn"]["@id"], "camera": node["observedBy"]["@id"]},
+                "decision": {"result": decision["decision"], "reason": decision["reason"], "semantics_version": decision["semantics_version"]},
+                "shacl": checks, "agent": calls, "alert": topic, "answer": answer,
+            }));
+        }
+        Ok(out)
+    }
+
+    /// Everything about events that ended up older than this time. Alerts that still wait
+    /// for a person stay.
+    pub fn forget_before(&self, time: f64) -> rusqlite::Result<usize> {
+        let old = "SELECT e.event_key FROM events e LEFT JOIN alerts a USING(event_key) LEFT JOIN approvals p USING(event_key)
+                   WHERE e.started_at < ?1 AND NOT (a.topic IS NOT NULL AND a.topic = ?2 AND p.event_key IS NULL)";
+        let tx = self.db.unchecked_transaction()?;
+        self.db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS old(event_key TEXT PRIMARY KEY); DELETE FROM old;")?;
+        self.db.execute(&format!("INSERT INTO old {old}"), params![time, TOPIC_PENDING])?;
+        for table in ["decisions", "alerts", "approvals", "reminders", "shacl_reports", "tool_calls", "events"] {
+            self.db.execute(&format!("DELETE FROM {table} WHERE event_key IN (SELECT event_key FROM old)"), [])?;
+        }
+        let n = self.db.query_row("SELECT COUNT(*) FROM old", [], |r| r.get::<_, i64>(0))?;
+        tx.commit()?;
+        Ok(n as usize)
+    }
+
+    pub fn forget_raw_before(&self, time: f64) -> rusqlite::Result<usize> {
+        self.db.execute("DELETE FROM raw_events WHERE stored_at < ?1", [time])
     }
 
     /// Event, decision and alert that belong together, for audit.
@@ -370,6 +463,19 @@ mod tests {
         let s = Store::open(&path).unwrap();
         assert!(s.has_event(&event()).unwrap());
         assert_eq!(s.db.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
+    }
+
+    #[test]
+    fn old_events_are_forgotten_but_not_what_still_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path().join("a.db")).unwrap();
+        for (id, topic) in [("done", TOPIC_NOTIFY), ("waits", TOPIC_PENDING)] {
+            let e = NormalizedEvent { event_id: id.into(), ..event() };
+            s.save_event(&e).unwrap();
+            s.save_alert(&e, topic, &serde_json::json!({})).unwrap();
+        }
+        assert_eq!(s.forget_before(200.0).unwrap(), 1);
+        assert_eq!(s.trace("waits").unwrap().len() + s.trace("done").unwrap().len(), 1);
     }
 
     #[test]

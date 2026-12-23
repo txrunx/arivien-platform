@@ -1,8 +1,13 @@
 # Which business meaning each Frigate zone has. Names must match configs/frigate/config.yml.
-version: "zones-1.0.0"
+version: "zones-1.1.0"
+site: main                               # the name of this site in kg.rdf.ttl
+timezone: Asia/Kolkata                   # opening hours and questions use this clock
+closed_on: []                            # days without opening hours: ["2026-12-25"]
 zones:
   after_hours: { class: restricted }     # nobody may be here; the class decides, not the name
   stock_room: { class: restricted }
+  # Open to staff and visitors in these hours, restricted in all others:
+  shop_floor: { class: restricted, open: ["mon-sat 09:00-21:00"] }
   high_value_aisle: { class: high_value }
   entrance: { class: public }
   loading_dock: { class: loading }

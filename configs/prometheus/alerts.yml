@@ -14,6 +14,16 @@ groups:
       - alert: PhoneMessagesFail
         expr: increase(arivien_phone_total{result="failed"}[10m]) > 2
         annotations: { summary: "Alerts do not reach the phone" }
+      - alert: ShapesRefuseAlerts
+        expr: sum(increase(shacl_validations_total{conforms="error"}[15m])) > 0
+        annotations: { summary: "The semantic validator gets data it cannot read" }
+      - alert: ValidatorSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(shacl_validation_latency_ms_bucket[10m]))) > 5
+        for: 10m
+        annotations: { summary: "A rule check takes longer than 5 ms" }
+      - alert: RagIndexOld
+        expr: rag_index_lag_seconds > 300
+        annotations: { summary: "Questions are answered from an old index" }
       # Drift: far more is suppressed than in the week before.
       - alert: SuppressionDrift
         expr: >
