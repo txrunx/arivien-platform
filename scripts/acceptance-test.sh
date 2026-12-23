@@ -18,12 +18,12 @@ wait_for() { # what, sql, expected
 # The pretend cloud has certificates of its own. A gateway that runs already is left alone.
 sh scripts/cloud-test-certs.sh
 gateway=arivien-gateway
-[ -z "$(docker compose --profile cloud-gateway ps -q arivien-gateway 2>/dev/null)" ] || gateway=
+[ -z "$($core --profile cloud-gateway ps -q arivien-gateway 2>/dev/null)" ] || gateway=
 stub() { docker compose --profile dev logs --no-log-prefix site-stub 2>/dev/null; }
 cp secrets/phone.json secrets/phone.before
 restore() {
   cat secrets/phone.before > secrets/phone.json && rm secrets/phone.before
-  docker compose --profile dev --profile cloud-gateway rm -sfv phone-stub site-stub $gateway >/dev/null 2>&1
+  $core --profile dev --profile cloud-gateway rm -sfv phone-stub site-stub $gateway >/dev/null 2>&1
   $core up -d >/dev/null 2>&1
 }
 trap restore EXIT
@@ -205,7 +205,14 @@ if [ -n "$gateway" ]; then
   for _ in $(seq 1 25); do case $(stub) in *"$run-cloud"*) break ;; esac; sleep 1; done
   sent=$(stub | grep "$run-cloud" | head -1)
   has "the cloud gets the alert over mTLS" "$sent" 'unauthorized_presence'
-  for _ in $(seq 1 10); do log=$(docker compose --profile cloud-gateway logs --no-log-prefix arivien-gateway 2>/dev/null | grep "$run-cloud" || true); [ -n "$log" ] && break; sleep 1; done
+  # With the profile core, because the gateway depends on the broker.
+  for _ in $(seq 1 10); do
+    all=$($core --profile cloud-gateway logs --no-log-prefix arivien-gateway 2>&1 || true)
+    log=$(printf '%s\n' "$all" | grep "$run-cloud" | grep '"sha256":"' || true)
+    [ -n "$log" ] && break
+    sleep 1
+  done
+  [ -n "$log" ] || { echo "FAIL  the gateway did not log what it sent. Its log:"; printf '%s\n' "$all" | tail -5; exit 1; }
   hash=$(printf '%s' "$log" | sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p' | head -1)
   body=$(printf '%s\n' "$sent" | sed -n 's/.*"body":"\(.*}\)".*/\1/p' | sed 's/\\"/"/g')
   expect "the log holds the fingerprint of exactly what left" "$hash" "$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)"
