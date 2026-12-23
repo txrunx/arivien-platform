@@ -101,7 +101,8 @@ wait_for "a second alert at the same place within 30 s is one alert" "SELECT dec
 has "a message nobody can read is kept with its reason" "$($core exec -T arivien-normalizer /usr/local/bin/arivien-normalizer --quarantine)" "broken $run"
 [ "$(metric arivien-normalizer events_quarantined_total)" -gt 0 ] && echo "PASS  and counted"
 for m in "arivien-normalizer events_received_total" "arivien-guardrails guardrail_abstain_total" "arivien-harness agent_invocations_total" \
-  'arivien-harness tool_invocations_total{risk_level="READ"}' "arivien-redactor vlm_latency_ms_count" "arivien-console human_approval_pending"; do
+  'arivien-harness tool_invocations_total{risk_level="READ"}' "arivien-redactor vlm_latency_ms_count" "arivien-console human_approval_pending" \
+  'arivien-guardrails arivien_decisions_total{decision="hold"}' 'arivien-harness agent_failures_total{layer="policy"}'; do
   [ -n "$(metric ${m%% *} "${m#* }")" ] || { echo "FAIL  $m is not measured"; exit 1; }
 done
 echo "PASS  the measurements of the design are there"

@@ -32,6 +32,8 @@ fn main() {
     for outcome in OUTCOMES {
         telemetry::count(outcome, 0.0);
     }
+    telemetry::zero("arivien_decisions_total", "decision", &["pass", "suppress", "hold", "abstain", "malformed"]);
+    telemetry::zero("arivien_store_errors_total", "service", &[SERVICE]);
     telemetry::serve_metrics();
     let bus = Bus::connect(SERVICE, &[TOPIC_NORMALIZED]);
     loop {

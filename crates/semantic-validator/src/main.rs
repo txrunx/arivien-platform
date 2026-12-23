@@ -21,6 +21,7 @@ fn main() {
         _ => {}
     }
     telemetry::log(SERVICE, "info", "starting", json!({"version": v.version(), "shapes": v.shape_names()}));
+    telemetry::zero("shacl_validations_total", "conforms", &["true", "false", "error"]);
     telemetry::serve_metrics();
     web::serve(&address, 4, || |method: &str, path: &str, body: &str| answer(&v, method, path, body));
 }

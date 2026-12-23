@@ -23,6 +23,12 @@ pub fn add(metric: &str, label: &str, value: &str, n: f64) {
     *c.entry(format!("{metric}{{{label}=\"{value}\"}}")).or_insert(0.0) += n;
 }
 
+/// Shows these values as 0 from the start. Prometheus sees no increase when a counter appears
+/// with its first event, so the first held event or failure would cause no warning.
+pub fn zero(metric: &str, label: &str, values: &[&str]) {
+    values.iter().for_each(|v| add(metric, label, v, 0.0));
+}
+
 /// The same without a label. With 0 it appears before the first time it happens, so that
 /// "nothing yet" and "not measured" look different.
 pub fn count(metric: &str, n: f64) {
@@ -163,6 +169,12 @@ mod tests {
         add("arivien_test_total", "decision", "pass", 1.0);
         add("arivien_test_total", "decision", "pass", 1.0);
         assert!(exposition().contains("arivien_test_total{decision=\"pass\"} 2\n"));
+    }
+
+    #[test]
+    fn a_counter_is_there_before_the_first_event() {
+        zero("arivien_zero_total", "decision", &["hold"]);
+        assert!(exposition().contains("arivien_zero_total{decision=\"hold\"} 0\n"));
     }
 
     #[test]

@@ -145,7 +145,8 @@ function card({title,alert:a,answer,ticket}){
   fact('Other cameras',near.slice(0,3).join('. ')+(near.length>3?'. And '+(near.length-3)+' more':''));
   fact('Picture (AI, may be wrong)',a.caption);
   fact('Why you',(a.escalation_reasons||[]).map(r=>reasons[r.split(':')[0]]||r).join(' '));
-  if(a.degraded_context)fact('Not known',[...new Set((a.failures||[]).filter(f=>f.layer==='tool').map(f=>unknown[f.what.split(':')[0]]||plain(f.what.split(':')[0])))].join(', '));
+  if((a.failures||[]).some(f=>f.layer==='policy'))fact('Not known','Nothing could be looked up: earlier events, other cameras, the picture');
+  else if(a.degraded_context)fact('Not known',[...new Set((a.failures||[]).filter(f=>f.layer==='tool').map(f=>unknown[f.what.split(':')[0]]||plain(f.what.split(':')[0])))].join(', '));
   const video=el('a','Open Frigate');video.href='https://'+location.hostname+':8444/';video.target='_blank';video.rel='noopener';
   facts.append(el('dt','Video'),el('dd'));facts.lastChild.append(video);
   fact('To approve',(a.actions_awaiting_approval||[]).map(plain).join(', '));

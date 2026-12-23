@@ -25,6 +25,7 @@ fn main() {
         }
     }
     telemetry::log(SERVICE, "info", "starting", json!({"details": details, "everything": everything}));
+    telemetry::zero("arivien_phone_total", "result", &["sent", "failed", "given_up", "off"]);
     telemetry::serve_metrics();
     let bus = Bus::connect(SERVICE, &[TOPIC_PENDING, TOPIC_NOTIFY, TOPIC_REMINDER]);
     let mut last_error: Option<String> = None;

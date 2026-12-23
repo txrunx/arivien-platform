@@ -123,6 +123,7 @@ fn main() {
     };
     let keep = env_num("PICTURES_KEEP_DAYS", 7.0);
     telemetry::log(SERVICE, "info", "starting", json!({"model": r.model.as_ref().map(|m| m.model())}));
+    telemetry::zero("arivien_pictures_total", "result", &["blurred", "none"]);
     telemetry::serve_metrics();
     let server = Server::http(&address).unwrap_or_else(|e| panic!("{address}: {e}"));
     std::thread::scope(|s| {

@@ -63,6 +63,12 @@ fn main() {
     for metric in ["agent_invocations_total", "agent_budget_exhausted_total", "policy_denials_total", "agent_unusual_order_total"] {
         telemetry::count(metric, 0.0);
     }
+    telemetry::zero("arivien_alerts_total", "topic", &["pending", "notify", "malformed"]);
+    telemetry::zero("arivien_tool_calls_total", "outcome", &["ran", "rejected", "failed", "denied", "waits_for_approval"]);
+    telemetry::zero("tool_invocations_total", "risk_level", &["READ", "WRITE", "EXECUTE", "CRITICAL", "unknown"]);
+    telemetry::zero("agent_failures_total", "layer", &["policy", "semantics", "agent", "budget", "tool"]);
+    telemetry::zero("arivien_store_errors_total", "service", &[SERVICE]);
+    telemetry::zero("arivien_budget_exhausted_total", "planner", &[planner.name()]);
     telemetry::serve_metrics();
     let bus = Bus::connect(SERVICE, &[TOPIC_GUARDED]);
     loop {

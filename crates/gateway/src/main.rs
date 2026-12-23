@@ -25,6 +25,7 @@ fn main() {
     });
     let give_up_after = env_num("CLOUD_GIVE_UP_S", 86400.0);
     telemetry::log(SERVICE, "info", "starting", json!({}));
+    telemetry::zero("arivien_cloud_total", "result", &["sent", "failed", "dropped", "given_up"]);
     telemetry::serve_metrics();
     let bus = Bus::connect(SERVICE, &[TOPIC_PENDING, TOPIC_NOTIFY]);
     loop {

@@ -30,6 +30,8 @@ fn main() {
     for metric in ["events_received_total", "events_normalized_total", "events_quarantined_total"] {
         telemetry::count(metric, 0.0);
     }
+    telemetry::zero("arivien_events_total", "result", &["emitted", "insufficient_evidence", "duplicate", "not_sent", "malformed"]);
+    telemetry::zero("arivien_store_errors_total", "service", &[SERVICE]);
     telemetry::serve_metrics();
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
     let (keep, keep_raw) = (env_num("RETAIN_DAYS", 0.0), env_num("RAW_RETAIN_DAYS", 30.0));

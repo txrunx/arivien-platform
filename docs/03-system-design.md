@@ -321,6 +321,9 @@ The broker keeps waiting messages up to 100,000 and 14 days.
 
 ## 3.11 Observability & metrics list
 
+Every counter is there with 0 from the start of its service. Without that, Prometheus would see no increase
+for the first event, and the first failure would cause no warning.
+
 The names of the plan:
 
 | Metric | Service | Counts |

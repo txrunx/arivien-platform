@@ -31,7 +31,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -59,7 +60,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -87,7 +89,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -115,7 +118,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -199,7 +203,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -227,7 +232,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -255,7 +261,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }
@@ -283,7 +290,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       }

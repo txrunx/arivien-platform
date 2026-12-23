@@ -41,6 +41,7 @@ fn main() {
     for metric in ["human_approval_timeout_total", "human_interventions_total"] {
         telemetry::count(metric, 0.0);
     }
+    telemetry::zero("arivien_reminders_total", "service", &[SERVICE]);
     telemetry::serve_metrics();
     let gates = Gates::from_env();
     let server = Server::http(env("CONSOLE_ADDR", "0.0.0.0:8080")).expect("CONSOLE_ADDR");

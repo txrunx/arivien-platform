@@ -3,7 +3,7 @@
 Version 0.5.0, run on 23 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
 Compose 2.40.3 and Rust 1.100.1. Every line was executed, and the output is copied from those runs.
 Lines 12 to 15 ran before the last changes of this version, all others on the final state.
-Lines 4 to 11 and 16 ran on a separate copy of the repository with its own volumes.
+Lines 4 to 11, 16 and 17 ran on a separate copy of the repository with its own volumes.
 
 **The images were not built with the Dockerfiles of this version.** That needs a download of packages,
 and this computer had no room for it. The programs were compiled in the same Rust image, without
@@ -11,7 +11,7 @@ network, and copied onto the images of version 0.4. CI built all nine Dockerfile
 
 | No. | What | Key output | Result |
 |---|---|---|---|
-| 1 | `cargo test --workspace` | 148 tests passed, 0 failed | Pass |
+| 1 | `cargo test --workspace` | 149 tests passed, 0 failed | Pass |
 | 2 | golden events, part of line 1 | 200 of 200 cases | Pass |
 | 3 | `cargo fmt --all --check` | no difference | Pass |
 | 4 | `make policy-check` | `PASS: 18/18` | Pass |
@@ -27,6 +27,7 @@ network, and copied onto the images of version 0.4. CI built all nine Dockerfile
 | 14 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
 | 15 | approval screen in a browser, 420 pixels wide | blurred picture, button for the clear one, other cameras, ticket | Pass |
 | 16 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid, new measurements there | Pass |
+| 17 | dashboard and approval screen in a browser, with three services stopped on purpose | the held event and both failures are shown, the warning `EventsHeld` fires, the alert says what is not known | Pass |
 
 The states of all capabilities are counted in [docs/00-coverage.md](docs/00-coverage.md).
 
@@ -263,13 +264,16 @@ RAG EVALUATION PASSED
 - A network camera and a customer site. Line 12 used a photo. The webcam was tried with version 0.4.
 - A Hermes model, a larger vision model, any trained embedding model.
 - A real cloud. The pretend one runs on the same computer. The Terraform files were not run.
-- The new panels of the dashboard and the two new lines on the approval screen were not looked at in a browser.
 - A real phone. The messages went to `phone-stub`, which answers like ntfy.
 - Questions from people who do not know the system. All 44 were written by the developers.
 - Speed with many cameras or more than 100,000 events, and running for days.
 
 ## Found and fixed during the run
 
+- The first held event and the first failure after a start caused no warning: Prometheus sees no increase when a
+  counter appears with its first event. Now every counter starts at 0.
+- The dashboard showed "12.1" people waiting. Now it shows whole numbers.
+- An alert did not say that nothing could be looked up when the rules for tools were not there.
 - SQLite 3.46 had a known hole. It is now 3.55.
 - The same person, lost and found again by the camera, caused two alerts. Now there is one in 30 seconds.
 - A message that nobody could read was only counted. Now it is kept with its reason.

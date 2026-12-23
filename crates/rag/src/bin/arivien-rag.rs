@@ -24,6 +24,8 @@ fn main() {
     });
     let gates = Gates::from_env();
     telemetry::log(SERVICE, "info", "starting", json!({"version": config.version, "site": semantics.site()}));
+    telemetry::zero("rag_queries_total", "route", &["structured", "graph", "summary", "document", "semantic", "refused"]);
+    telemetry::zero("rag_abstain_total", "reason", &["nothing_found", "not_covered", "private", "other_site", "scope_unavailable"]);
     telemetry::serve_metrics();
     web::serve(&address, 3, || {
         let index = Index::open(env("INDEX_PATH", "/index/rag.db")).expect("index");
