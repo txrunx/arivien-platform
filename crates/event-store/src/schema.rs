@@ -35,12 +35,12 @@ fn check(schema: &Value, v: &Value, at: &str, out: &mut Vec<String>) {
         let ok = match word.as_str() {
             "type" => list(rule).iter().any(|k| is(k.as_str().unwrap_or_default(), v)),
             "enum" => list(rule).contains(v),
-            "minimum" => v.as_f64().map_or(true, |n| n >= limit),
-            "maximum" => v.as_f64().map_or(true, |n| n <= limit),
-            "minLength" => length.map_or(true, |n| n >= limit),
-            "maxLength" => length.map_or(true, |n| n <= limit),
+            "minimum" => v.as_f64().is_none_or(|n| n >= limit),
+            "maximum" => v.as_f64().is_none_or(|n| n <= limit),
+            "minLength" => length.is_none_or(|n| n >= limit),
+            "maxLength" => length.is_none_or(|n| n <= limit),
             "required" => !v.is_object() || list(rule).iter().all(|k| v.get(k.as_str().unwrap_or_default()).is_some()),
-            "additionalProperties" => *rule != false || v.as_object().map_or(true, |o| o.keys().all(|k| known.is_some_and(|p| p.contains_key(k)))),
+            "additionalProperties" => *rule != false || v.as_object().is_none_or(|o| o.keys().all(|k| known.is_some_and(|p| p.contains_key(k)))),
             "properties" => {
                 for (name, inner) in known.into_iter().flatten() {
                     if let Some(part) = v.get(name) {

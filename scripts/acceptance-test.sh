@@ -198,7 +198,10 @@ sql "DELETE FROM tickets WHERE event_key LIKE '$run%'; DELETE FROM approvals WHE
 # ---- cloud ----
 if [ -n "$gateway" ]; then
   CLOUD_DIR=./certs/cloud-test CLOUD_URL=https://site-stub:8443/alerts docker compose --profile core --profile cloud-gateway up -d --wait --no-deps arivien-gateway >/dev/null 2>&1
-  echo "$run-cloud person after_hours 6 $((now + 20))" | $dev mock-camera past 2>/dev/null
+  # Not within 30 s of another alert at this place, such as the one of a smoke test just before.
+  free=$(($(sql "SELECT CAST(COALESCE(MAX(started_at),0) AS INT) FROM events JOIN decisions USING(event_key) WHERE decision='pass' AND zone='after_hours' AND camera='dock'") + 31))
+  [ "$free" -gt "$now" ] || free=$now
+  echo "$run-cloud person after_hours 6 $free" | $dev mock-camera past 2>/dev/null
   for _ in $(seq 1 25); do case $(stub) in *"$run-cloud"*) break ;; esac; sleep 1; done
   sent=$(stub | grep "$run-cloud" | head -1)
   has "the cloud gets the alert over mTLS" "$sent" 'unauthorized_presence'

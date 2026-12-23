@@ -7,7 +7,7 @@ Lines 4 to 11 and 16 ran on a separate copy of the repository with its own volum
 
 **The images were not built with the Dockerfiles of this version.** That needs a download of packages,
 and this computer had no room for it. The programs were compiled in the same Rust image, without
-network, and copied onto the images of version 0.4. CI must show that the Dockerfiles build.
+network, and copied onto the images of version 0.4. CI built all nine Dockerfiles without an error.
 
 | No. | What | Key output | Result |
 |---|---|---|---|
@@ -257,9 +257,9 @@ RAG EVALUATION PASSED
 
 ## Not tested
 
-- **The Dockerfiles of this version**, see above, and `cargo clippy` and `cargo audit`, which are not installed
-  here. CI runs all three, and each of them blocks. **CI has not run for this version yet.** The one finding
-  of the last audit, RUSTSEC-2026-0459, is closed by SQLite 3.55 according to the advisory.
+- `cargo clippy` and `cargo audit` are not installed on the test computer. CI runs both, and each of them blocks.
+  The Dockerfiles of this version were built by CI, not here. The one finding of the last audit,
+  RUSTSEC-2026-0459, is closed by SQLite 3.55 according to the advisory.
 - A network camera and a customer site. Line 12 used a photo. The webcam was tried with version 0.4.
 - A Hermes model, a larger vision model, any trained embedding model.
 - A real cloud. The pretend one runs on the same computer. The Terraform files were not run.
@@ -278,4 +278,5 @@ RAG EVALUATION PASSED
 - Of several entries with the same words, an old one could push out the newest. Now the newest comes first.
 - The small model went on looking after it had asked a person, until its steps were used up.
 - The list of other cameras could fill the screen. Now it shows three.
+- The acceptance test failed in CI when it ran right after the smoke test: the cooldown joined two test events.
 - The acceptance test could fail when the reminder came before it had looked for the alert.
