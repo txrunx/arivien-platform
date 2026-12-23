@@ -50,7 +50,8 @@ impl Gates {
 
 /// A name as part of an IRI: everything unusual is escaped.
 pub fn iri(kind: &str, name: &str) -> String {
-    let safe: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"._-:".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let safe: String =
+        name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"._-:".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     format!("https://arivien.local/id/{kind}/{safe}")
 }
 

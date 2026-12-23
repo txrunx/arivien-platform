@@ -11,6 +11,7 @@ use event_store::semantics::Semantics;
 use event_store::{gates, title, TOPIC_PENDING};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use semantic_validator::graph::{arv, Graph, TYPE};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS questions(
   asked_at REAL NOT NULL, question TEXT NOT NULL, route TEXT NOT NULL, abstained INTEGER NOT NULL, reason TEXT, citations TEXT NOT NULL);
 ";
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Chunk {
     pub kind: String,
     pub ref_id: String,
@@ -42,12 +43,27 @@ pub struct Chunk {
     pub synonyms: String,
 }
 
+/// Two events with the same sentence are equally good. People then mean the last one.
+pub fn best_then_newest(a: &(f32, Chunk), b: &(f32, Chunk)) -> std::cmp::Ordering {
+    let start = |c: &Chunk| c.starts.unwrap_or(f64::MIN);
+    b.0.total_cmp(&a.0).then_with(|| start(&b.1).total_cmp(&start(&a.1))).then_with(|| a.1.ref_id.cmp(&b.1.ref_id))
+}
+
 const FIELDS: &str = "kind, ref_id, site, camera, zone, label, event_type, starts, ends, text, synonyms";
 
 fn chunk(r: &Row) -> rusqlite::Result<Chunk> {
     Ok(Chunk {
-        kind: r.get(0)?, ref_id: r.get(1)?, site: r.get(2)?, camera: r.get(3)?, zone: r.get(4)?, label: r.get(5)?, event_type: r.get(6)?,
-        starts: r.get(7)?, ends: r.get(8)?, text: r.get(9)?, synonyms: r.get(10)?,
+        kind: r.get(0)?,
+        ref_id: r.get(1)?,
+        site: r.get(2)?,
+        camera: r.get(3)?,
+        zone: r.get(4)?,
+        label: r.get(5)?,
+        event_type: r.get(6)?,
+        starts: r.get(7)?,
+        ends: r.get(8)?,
+        text: r.get(9)?,
+        synonyms: r.get(10)?,
     })
 }
 
@@ -118,7 +134,21 @@ impl Index {
         self.remove(&c.ref_id)?;
         self.db.execute(
             &format!("INSERT INTO chunks({FIELDS}, vector, synonym_vector) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
-            params![c.kind, c.ref_id, c.site, c.camera, c.zone, c.label, c.event_type, c.starts, c.ends, c.text, c.synonyms, bytes(&e.embed(&c.text)), bytes(&e.embed(&c.synonyms))],
+            params![
+                c.kind,
+                c.ref_id,
+                c.site,
+                c.camera,
+                c.zone,
+                c.label,
+                c.event_type,
+                c.starts,
+                c.ends,
+                c.text,
+                c.synonyms,
+                bytes(&e.embed(&c.text)),
+                bytes(&e.embed(&c.synonyms))
+            ],
         )?;
         self.db.execute("INSERT INTO words(rowid, text) VALUES(?1,?2)", params![self.db.last_insert_rowid(), format!("{} {}", c.text, c.synonyms)])?;
         Ok(true)
@@ -134,7 +164,7 @@ impl Index {
         let (from, to) = f.range.unwrap_or((f64::MIN, f64::MAX));
         let timed = f.range.is_some();
         let sql = format!("SELECT {FIELDS} FROM chunks WHERE site=?1 AND (NOT ?2 OR (starts < ?4 AND ends >= ?3)) ORDER BY starts DESC, ref_id");
-        let mut q = self.db.prepare_cached(&sql)?;
+        let mut q = self.db.prepare(&sql)?;
         let rows = q.query_map(params![f.site, timed, from, to], chunk)?;
         rows.filter(|c| c.as_ref().map_or(true, |c| f.allows(c))).collect()
     }
@@ -146,7 +176,9 @@ impl Index {
         }
         let query = terms.iter().map(|t| format!("\"{}\"", t.replace('"', ""))).collect::<Vec<_>>().join(" OR ");
         let fields = FIELDS.split(", ").map(|n| format!("c.{n}")).collect::<Vec<_>>().join(", ");
-        let mut q = self.db.prepare_cached(&format!("SELECT {fields} FROM words w JOIN chunks c ON c.id=w.rowid WHERE words MATCH ?1 AND c.site=?2 ORDER BY bm25(words), c.ref_id"))?;
+        let mut q = self.db.prepare(&format!(
+            "SELECT {fields} FROM words w JOIN chunks c ON c.id=w.rowid WHERE words MATCH ?1 AND c.site=?2 ORDER BY bm25(words), c.starts DESC, c.ref_id"
+        ))?;
         let rows = q.query_map(params![query, f.site], chunk)?;
         rows.filter(|c| c.as_ref().map_or(true, |c| f.allows(c))).take(limit).collect()
     }
@@ -154,19 +186,19 @@ impl Index {
     /// Nearest vectors first. Compares with every vector: fast enough up to about
     /// 100 000 events, see docs/06-rag.md.
     pub fn by_vector(&self, f: &Filter, v: &[f32], synonyms: bool, limit: usize) -> rusqlite::Result<Vec<Chunk>> {
-        let mut q = self.db.prepare_cached(&format!("SELECT {FIELDS}, vector, synonym_vector FROM chunks WHERE site=?1"))?;
+        let mut q = self.db.prepare(&format!("SELECT {FIELDS}, vector, synonym_vector FROM chunks WHERE site=?1"))?;
         let rows = q.query_map([&f.site], |r| {
             let near = |i| Ok::<_, rusqlite::Error>(crate::text::cosine(v, &floats(r.get_ref(i)?.as_blob()?)));
             let best = if synonyms { near(11)?.max(near(12)?) } else { near(11)? };
             Ok((best, chunk(r)?))
         })?;
         let mut all = rows.filter(|c| c.as_ref().map_or(true, |(_, c)| f.allows(c))).collect::<rusqlite::Result<Vec<_>>>()?;
-        all.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.ref_id.cmp(&b.1.ref_id)));
+        all.sort_by(best_then_newest);
         Ok(all.into_iter().filter(|(near, _)| *near > 0.05).take(limit).map(|(_, c)| c).collect())
     }
 
     pub fn cameras(&self) -> Vec<String> {
-        let mut q = self.db.prepare_cached("SELECT DISTINCT camera FROM chunks WHERE camera IS NOT NULL ORDER BY 1").expect("fixed query");
+        let mut q = self.db.prepare("SELECT DISTINCT camera FROM chunks WHERE camera IS NOT NULL ORDER BY 1").expect("fixed query");
         let rows = q.query_map([], |r| r.get(0)).map(|r| r.flatten().collect());
         rows.unwrap_or_default()
     }
@@ -202,26 +234,38 @@ impl Indexer<'_> {
     /// Brings the index up to date with the store. `since` limits the work to what changed
     /// after that time; None compares everything and removes what is gone.
     pub fn events(&self, store: &Connection, since: Option<f64>) -> rusqlite::Result<Changed> {
-        let mut q = store.prepare_cached(
-            "SELECT e.event_key, e.payload, a.topic, p.verdict FROM events e JOIN decisions d USING(event_key)
-             LEFT JOIN alerts a USING(event_key) LEFT JOIN approvals p USING(event_key)
-             WHERE d.decision='pass' AND (d.decided_at>=?1 OR a.created_at>=?1 OR p.decided_at>=?1)",
+        let mut q = store.prepare(
+            "SELECT e.event_key, e.payload, a.topic, p.verdict, c.text FROM events e JOIN decisions d USING(event_key)
+             LEFT JOIN alerts a USING(event_key) LEFT JOIN approvals p USING(event_key) LEFT JOIN captions c USING(event_key)
+             WHERE d.decision='pass' AND (d.decided_at>=?1 OR a.created_at>=?1 OR p.decided_at>=?1 OR c.created_at>=?1)",
         )?;
-        let rows = q.query_map([since.unwrap_or(f64::MIN)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))?;
+        let rows = q.query_map([since.unwrap_or(f64::MIN)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?))
+        })?;
         let (mut changed, mut days, mut there) = (Changed::default(), BTreeSet::new(), BTreeSet::new());
         let tx = self.index.db.unchecked_transaction()?;
         for row in rows {
-            let (key, payload, topic, verdict) = row?;
+            let (key, payload, topic, verdict, caption) = row?;
             let c = self.event(&key, &serde_json::from_str(&payload).unwrap_or_default(), topic.as_deref(), verdict.as_deref());
             let day = local(c.starts.unwrap_or_default(), self.semantics.timezone()).date_naive();
             there.insert(c.ref_id.clone());
+            if let Some(said) = caption {
+                let clip = Chunk {
+                    kind: "clip".into(),
+                    ref_id: format!("clip:{key}"),
+                    text: mask(&format!("Picture of camera {}: {said}", c.camera.as_deref().unwrap_or_default())),
+                    ..c.clone()
+                };
+                there.insert(clip.ref_id.clone());
+                changed.new_or_changed += usize::from(self.index.put(&clip, self.embedder)?);
+            }
             if self.index.put(&c, self.embedder)? {
                 changed.new_or_changed += 1;
                 days.insert(day);
             }
         }
         if since.is_none() {
-            let mut q = self.index.db.prepare("SELECT ref_id, starts FROM chunks WHERE kind='event' AND site=?1")?;
+            let mut q = self.index.db.prepare("SELECT ref_id, starts FROM chunks WHERE kind IN ('event','clip') AND site=?1")?;
             let known = q.query_map([self.semantics.site()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
             for (gone, starts) in known.into_iter().filter(|(id, _)| !there.contains(id)) {
                 self.index.remove(&gone)?;
@@ -248,7 +292,9 @@ impl Indexer<'_> {
         };
         let sentence = format!(
             "{}: {label} in {}, camera {camera}, {}, for {seconds:.0} s when it was reported{state}",
-            title(&kind), zone.as_deref().unwrap_or("no zone").replace('_', " "), local(starts, self.semantics.timezone()).format("%a %-d %b %Y %H:%M"),
+            title(&kind),
+            zone.as_deref().unwrap_or("no zone").replace('_', " "),
+            local(starts, self.semantics.timezone()).format("%a %-d %b %Y %H:%M"),
         );
         let mut synonyms = BTreeSet::new();
         if self.multi_representation {
@@ -259,8 +305,17 @@ impl Indexer<'_> {
             }
         }
         Chunk {
-            kind: "event".into(), ref_id: key.into(), site: self.site_of(&camera), camera: Some(camera), zone, label: Some(label), event_type: Some(kind),
-            starts: Some(starts), ends: Some(starts + seconds), text: sentence, synonyms: synonyms.into_iter().collect::<Vec<_>>().join(", "),
+            kind: "event".into(),
+            ref_id: key.into(),
+            site: self.site_of(&camera),
+            camera: Some(camera),
+            zone,
+            label: Some(label),
+            event_type: Some(kind),
+            starts: Some(starts),
+            ends: Some(starts + seconds),
+            text: sentence,
+            synonyms: synonyms.into_iter().collect::<Vec<_>>().join(", "),
         }
     }
 
@@ -281,10 +336,16 @@ impl Indexer<'_> {
             periods.insert(format!("summary:day:{d}"), (d.format("%A %-d %B %Y").to_string(), midnight(*d, tz), midnight(next, tz)));
             for evening in [before, *d] {
                 let from = midnight(evening, tz) + 18.0 * 3600.0;
-                periods.insert(format!("summary:night:{evening}"), (format!("Night from {} to {}", evening.format("%A %-d %B %Y"), (evening + Days::new(1)).format("%A")), from, from + 12.0 * 3600.0));
+                periods.insert(
+                    format!("summary:night:{evening}"),
+                    (format!("Night from {} to {}", evening.format("%A %-d %B %Y"), (evening + Days::new(1)).format("%A")), from, from + 12.0 * 3600.0),
+                );
             }
             let monday = *d - Days::new(d.weekday().num_days_from_monday().into());
-            periods.insert(format!("summary:week:{monday}"), (format!("Week from {}", monday.format("%A %-d %B %Y")), midnight(monday, tz), midnight(monday + Days::new(7), tz)));
+            periods.insert(
+                format!("summary:week:{monday}"),
+                (format!("Week from {}", monday.format("%A %-d %B %Y")), midnight(monday, tz), midnight(monday + Days::new(7), tz)),
+            );
         }
         for (ref_id, (name, from, to)) in periods {
             let events = self.index.list(&Filter { site: site.into(), kinds: vec!["event".into()], range: Some((from, to)), ..Default::default() })?;
@@ -296,7 +357,9 @@ impl Indexer<'_> {
             }
             let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
             for e in &events {
-                *kinds.entry(format!("{} in {}", title(e.event_type.as_deref().unwrap_or_default()), e.zone.as_deref().unwrap_or("no zone").replace('_', " "))).or_default() += 1;
+                *kinds
+                    .entry(format!("{} in {}", title(e.event_type.as_deref().unwrap_or_default()), e.zone.as_deref().unwrap_or("no zone").replace('_', " ")))
+                    .or_default() += 1;
             }
             let mut kinds: Vec<_> = kinds.into_iter().collect();
             kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -305,9 +368,16 @@ impl Indexer<'_> {
             let waiting = events.iter().filter(|e| e.text.ends_with("waits for an answer")).count();
             let text = format!(
                 "{name}: {} event{}. {parts}. First {}, last {}. {waiting} still wait{} for an answer",
-                events.len(), if events.len() == 1 { "" } else { "s" }, clock(events.last()), clock(events.first()), if waiting == 1 { "s" } else { "" },
+                events.len(),
+                if events.len() == 1 { "" } else { "s" },
+                clock(events.last()),
+                clock(events.first()),
+                if waiting == 1 { "s" } else { "" },
             );
-            self.index.put(&Chunk { kind: "summary".into(), ref_id, site: site.into(), starts: Some(from), ends: Some(to), text, ..Default::default() }, self.embedder)?;
+            self.index.put(
+                &Chunk { kind: "summary".into(), ref_id, site: site.into(), starts: Some(from), ends: Some(to), text, ..Default::default() },
+                self.embedder,
+            )?;
         }
         Ok(())
     }
@@ -333,7 +403,11 @@ impl Indexer<'_> {
                     continue;
                 }
                 let c = Chunk {
-                    kind: "document".into(), ref_id: format!("doc:{name}#{slug}"), site: site.into(), text: mask(&format!("{}: {body}", heading.trim())), synonyms: about.clone(),
+                    kind: "document".into(),
+                    ref_id: format!("doc:{name}#{slug}"),
+                    site: site.into(),
+                    text: mask(&format!("{}: {body}", heading.trim())),
+                    synonyms: about.clone(),
                     ..Default::default()
                 };
                 there.insert(c.ref_id.clone());

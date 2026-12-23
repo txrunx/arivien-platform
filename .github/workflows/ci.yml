@@ -7,19 +7,19 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: cargo clippy --release --locked --all-targets -- -D warnings
-      # Best effort: a new finding in a library must not block an unrelated change.
+      # Blocks: a known hole in a library is a reason to stop. No finding was open on 2026-12-23.
       - run: cargo install cargo-audit --locked && cargo audit
-        continue-on-error: true
   containers:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: docker compose --profile '*' config -q
-      - run: docker compose --profile core build
+      - run: docker compose --profile core --profile cloud-gateway build
       - run: make policy-check
       - run: make up-core
       - run: make semantics-validate

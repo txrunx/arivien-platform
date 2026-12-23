@@ -2,7 +2,7 @@
 # Makes random passwords and a certificate in ./secrets and ./certs. Safe to run
 # again: what exists is kept. Needs Docker and openssl.
 set -eu
-users="arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-notifier frigate operator mock-camera"
+users="arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-notifier arivien-gateway frigate operator mock-camera"
 cd "$(dirname "$0")/.."
 mosquitto=$(sed -n 's/^ *image: \(eclipse-mosquitto:.*\)/\1/p' docker-compose.yml | head -1)
 caddy=$(sed -n 's/^ *image: \(caddy:.*\)/\1/p' docker-compose.yml | head -1)
@@ -16,7 +16,7 @@ done
 for name in grafana_admin caddy_admin; do
   [ -s "secrets/$name" ] || openssl rand -hex 12 > "secrets/$name"
 done
-for name in console_proxy_key approval_key; do
+for name in console_proxy_key approval_key model_key; do
   [ -s "secrets/$name" ] || openssl rand -hex 32 > "secrets/$name"
 done
 [ -s secrets/phone.json ] || echo "{}" > secrets/phone.json    # no phone yet: make phone

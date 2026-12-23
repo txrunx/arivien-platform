@@ -1,10 +1,13 @@
 {
-  "policy_version": "policy-1.1.0",
-  "procedural_version": "triage-1.1.0",
+  "policy_version": "policy-1.3.0",
+  "procedural_version": "triage-1.3.0",
   "high_risk_events": ["unauthorized_presence", "potential_concealment"],
-  "corpora": ["event", "summary", "document"],
+  "corpora": ["event", "summary", "document", "clip"],
+  "semantics": { "zones": 1, "thresholds": 1, "events": 1, "glossary": 1 },
+  "picture_words": ["climbing", "knife", "gun", "weapon", "fire", "smoke", "lying", "fighting"],
   "tools": {
     "zone_history": "READ",
+    "related_events": "READ",
     "search_events": "READ",
     "search_history_summary": "READ",
     "ask_site_docs": "READ",

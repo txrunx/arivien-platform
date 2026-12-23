@@ -23,6 +23,12 @@ pub fn add(metric: &str, label: &str, value: &str, n: f64) {
     *c.entry(format!("{metric}{{{label}=\"{value}\"}}")).or_insert(0.0) += n;
 }
 
+/// The same without a label. With 0 it appears before the first time it happens, so that
+/// "nothing yet" and "not measured" look different.
+pub fn count(metric: &str, n: f64) {
+    *COUNTERS.lock().unwrap_or_else(|e| e.into_inner()).entry(metric.into()).or_insert(0.0) += n;
+}
+
 /// A value that goes up and down, for example an age.
 pub fn set(metric: &str, value: f64) {
     COUNTERS.lock().unwrap_or_else(|e| e.into_inner()).insert(metric.into(), value);
@@ -31,7 +37,7 @@ pub fn set(metric: &str, value: f64) {
 /// One measured time, as a Prometheus histogram.
 pub fn observe(metric: &str, ms: f64) {
     let mut c = COUNTERS.lock().unwrap_or_else(|e| e.into_inner());
-    for limit in ["0.5", "1", "2", "5", "10", "25", "50", "100", "250", "1000", "+Inf"] {
+    for limit in ["0.5", "1", "2", "5", "10", "25", "50", "100", "250", "1000", "2500", "10000", "30000", "+Inf"] {
         let within = limit.parse::<f64>().map_or(true, |l| ms <= l);
         *c.entry(format!("{metric}_bucket{{le=\"{limit}\"}}")).or_insert(0.0) += f64::from(u8::from(within));
     }
@@ -54,7 +60,11 @@ pub fn serve_metrics() {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             read_head(&mut stream);
             let body = exposition();
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
         }
     });
 }
@@ -71,9 +81,31 @@ fn read_head(stream: &mut impl Read) {
     }
 }
 
+/// A trace id for work that does not begin with an event, such as a question.
+pub fn new_trace() -> String {
+    let part = || std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), now().to_bits());
+    format!("{:016x}{:016x}", part(), part())
+}
+
 /// One finished piece of work. All services use the trace id of the event, so a
 /// trace shows camera event, decision and alert together.
 pub fn span(service: &'static str, name: &'static str, trace_id: &str, started: f64, attributes: &[(&str, String)]) {
+    queue(|| otlp((service, name, 0), None, trace_id, (started, now()), attributes));
+}
+
+/// A step inside the span `parent` of the same service. `n` tells equal steps apart.
+pub fn child(
+    service: &'static str,
+    (name, n): (&'static str, usize),
+    parent: Option<&'static str>,
+    trace_id: &str,
+    times: (f64, f64),
+    attributes: &[(&str, String)],
+) {
+    queue(|| otlp((service, name, n), parent, trace_id, times, attributes));
+}
+
+fn queue(body: impl FnOnce() -> Value) {
     static QUEUE: OnceLock<Option<SyncSender<Value>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let endpoint = env("OTEL_EXPORTER_OTLP_ENDPOINT", "");
@@ -83,20 +115,25 @@ pub fn span(service: &'static str, name: &'static str, trace_id: &str, started: 
         Some(tx)
     });
     if let Some(q) = queue {
-        let _ = q.try_send(otlp(service, name, trace_id, started, attributes));
+        let _ = q.try_send(body());
     }
 }
 
-fn otlp(service: &str, name: &str, trace_id: &str, started: f64, attributes: &[(&str, String)]) -> Value {
+fn span_id(trace_id: &str, service: &str, name: &str, n: usize) -> String {
     let mut hash = DefaultHasher::new();
-    (trace_id, service, name).hash(&mut hash);
+    (trace_id, service, name, n).hash(&mut hash);
+    format!("{:016x}", hash.finish().max(1))
+}
+
+fn otlp((service, name, n): (&str, &str, usize), parent: Option<&str>, trace_id: &str, (started, ended): (f64, f64), attributes: &[(&str, String)]) -> Value {
     let text = |k: &str, v: &str| json!({"key": k, "value": {"stringValue": v}});
     let nanos = |t: f64| format!("{:.0}", t * 1e9);
     json!({"resourceSpans": [{
         "resource": {"attributes": [text("service.name", service)]},
         "scopeSpans": [{"scope": {"name": "arivien"}, "spans": [{
-            "traceId": trace_id, "spanId": format!("{:016x}", hash.finish().max(1)), "name": name, "kind": 1,
-            "startTimeUnixNano": nanos(started), "endTimeUnixNano": nanos(now()),
+            "traceId": trace_id, "spanId": span_id(trace_id, service, name, n), "name": name, "kind": 1,
+            "parentSpanId": parent.map_or_else(String::new, |p| span_id(trace_id, service, p, 0)),
+            "startTimeUnixNano": nanos(started), "endTimeUnixNano": nanos(ended),
             "attributes": attributes.iter().map(|(k, v)| text(k, v)).collect::<Vec<_>>(),
         }]}],
     }]})
@@ -108,7 +145,11 @@ fn post(host: &str, body: &str) -> std::io::Result<()> {
     let mut s = TcpStream::connect_timeout(&address, wait)?;
     s.set_read_timeout(Some(wait))?;
     s.set_write_timeout(Some(wait))?;
-    write!(s, "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
+    write!(
+        s,
+        "POST /v1/traces HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
     let _ = s.read(&mut [0; 512])?;
     Ok(())
 }
@@ -122,6 +163,13 @@ mod tests {
         add("arivien_test_total", "decision", "pass", 1.0);
         add("arivien_test_total", "decision", "pass", 1.0);
         assert!(exposition().contains("arivien_test_total{decision=\"pass\"} 2\n"));
+    }
+
+    #[test]
+    fn a_span_fits_its_schema() {
+        let sent = otlp(("s", "tool", 1), Some("triage"), &new_trace(), (1.0, 2.0), &[("tool", "zone_history".into())]);
+        let span = &sent["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(crate::schema::problems(&crate::schema::load("trace-span"), span), [""; 0]);
     }
 
     #[test]
@@ -139,6 +187,15 @@ mod tests {
     }
 
     #[test]
+    fn a_step_names_the_span_it_belongs_to() {
+        let one =
+            |id: (&'static str, &'static str, usize), parent| otlp(id, parent, "t", (0.0, 1.0), &[])["resourceSpans"][0]["scopeSpans"][0]["spans"][0].clone();
+        let (whole, first, second) = (one(("svc", "triage", 0), None), one(("svc", "tool", 1), Some("triage")), one(("svc", "tool", 2), Some("triage")));
+        assert_eq!(first["parentSpanId"], whole["spanId"]);
+        assert_ne!(first["spanId"], second["spanId"]);
+    }
+
+    #[test]
     fn a_span_is_posted_as_otlp() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let host = listener.local_addr().unwrap().to_string();
@@ -153,7 +210,7 @@ mod tests {
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
             got
         });
-        post(&host, &otlp("svc", "work", &"a".repeat(32), now(), &[("k", "v".into())]).to_string()).unwrap();
+        post(&host, &otlp(("svc", "work", 0), None, &"a".repeat(32), (now(), now()), &[("k", "v".into())]).to_string()).unwrap();
         assert!(server.join().unwrap().starts_with("POST /v1/traces"));
     }
 }

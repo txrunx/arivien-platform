@@ -29,6 +29,16 @@ fn golden_questions() {
 }
 
 #[test]
+fn every_record_fits_its_schema() {
+    let b = built();
+    let all = b.index.list(&rag::index::Filter { site: "main".into(), ..Default::default() }).unwrap();
+    assert!(all.len() > 10);
+    for c in all {
+        assert_eq!(event_store::schema::problems(&event_store::schema::load("memory-record"), &serde_json::json!(c)), [""; 0]);
+    }
+}
+
+#[test]
 fn nothing_private_is_in_the_index() {
     let b = built();
     let all: String = b.index.db.query_row("SELECT group_concat(ref_id || text || synonyms || coalesce(label,'')) FROM chunks", [], |r| r.get(0)).unwrap();
@@ -45,7 +55,7 @@ fn a_suppressed_event_is_not_indexed() {
 fn ask(b: &Built, text: &str, budget: Option<RagBudget>, scope: &rag::Scope) -> rag::RagAnswer {
     let v = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
     let e = Engine { index: &b.index, semantics: &b.site.semantics, graph: v.graph(), config: &b.config, embedder: &HashEmbedder };
-    e.ask(&RagQuery { text: text.into(), filters: Default::default(), budget }, b.site.now, scope).unwrap()
+    e.ask(&RagQuery { text: text.into(), filters: Default::default(), budget, trace_id: None }, b.site.now, scope).unwrap()
 }
 
 #[test]
@@ -63,13 +73,28 @@ fn a_question_can_only_make_the_budget_smaller() {
 }
 
 #[test]
+fn of_two_equal_answers_the_newest_comes_first() {
+    let entry = |id: &str, starts| (0.8, rag::index::Chunk { ref_id: id.into(), starts: Some(starts), ..Default::default() });
+    let mut found = [entry("a", 1.0), entry("b", 2.0)];
+    found.sort_by(rag::index::best_then_newest);
+    assert_eq!(found[0].1.ref_id, "b");
+}
+
+#[test]
 fn an_event_that_is_gone_leaves_the_index() {
     let b = built();
     let dir = tempfile::tempdir().unwrap();
     let v = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
     let store = dir.path().join("empty.db");
     event_store::Store::open(&store).unwrap();
-    let indexer = rag::index::Indexer { index: &b.index, semantics: &b.site.semantics, graph: v.graph(), embedder: &HashEmbedder, multi_representation: true, summaries: true };
+    let indexer = rag::index::Indexer {
+        index: &b.index,
+        semantics: &b.site.semantics,
+        graph: v.graph(),
+        embedder: &HashEmbedder,
+        multi_representation: true,
+        summaries: true,
+    };
     indexer.events(&rusqlite::Connection::open(&store).unwrap(), None).unwrap();
     assert_eq!((b.index.count("event"), b.index.count("summary")), (1, 0)); // the one left is of the other site
 }

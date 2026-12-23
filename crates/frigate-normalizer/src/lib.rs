@@ -57,8 +57,16 @@ impl Normalizer {
 
         let t = self.tracks.entry(id.clone()).or_insert_with(|| Track {
             trace_id: uuid::Uuid::new_v4().simple().to_string(),
-            camera: String::new(), label: String::new(), zones: vec![], score: None, started_at,
-            duration_s: 0.0, heard_at: now, lifecycle, raw: Value::Null, emitted: HashSet::new(),
+            camera: String::new(),
+            label: String::new(),
+            zones: vec![],
+            score: None,
+            started_at,
+            duration_s: 0.0,
+            heard_at: now,
+            lifecycle,
+            raw: Value::Null,
+            emitted: HashSet::new(),
         });
         t.duration_s = t.duration_s.max(seen_at - started_at);
         t.score = after["top_score"].as_f64().or(after["score"].as_f64()).or(t.score);

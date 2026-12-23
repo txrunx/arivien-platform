@@ -71,13 +71,23 @@ fn check(v: &Validator, file: &str) {
         let report = v.validate(&case["data"].to_string()).unwrap_or_else(|e| json!({"sh:conforms": false, "sh:result": [{"sh:resultMessage": e}]}));
         times.push(started.elapsed().as_secs_f64() * 1000.0);
         let ok = report["sh:conforms"] == case["conforms"] && report["sh:result"].to_string().contains(case["message"].as_str().unwrap_or_default());
-        println!("{:<44} {:<13} {}", case["name"].as_str().unwrap_or("?"), if report["sh:conforms"] == true { "conforms" } else { "refused" }, if ok { "ok" } else { "WRONG" });
+        println!(
+            "{:<44} {:<13} {}",
+            case["name"].as_str().unwrap_or("?"),
+            if report["sh:conforms"] == true { "conforms" } else { "refused" },
+            if ok { "ok" } else { "WRONG" }
+        );
         if !ok {
             println!("  {report}");
             wrong += 1;
         }
     }
     let slowest = times.iter().copied().fold(0.0, f64::max);
-    println!("{} cases, {wrong} wrong, {} shapes, slowest {slowest:.2} ms, mean {:.2} ms", times.len(), v.shape_names().len(), times.iter().sum::<f64>() / times.len() as f64);
+    println!(
+        "{} cases, {wrong} wrong, {} shapes, slowest {slowest:.2} ms, mean {:.2} ms",
+        times.len(),
+        v.shape_names().len(),
+        times.iter().sum::<f64>() / times.len() as f64
+    );
     std::process::exit(i32::from(wrong > 0 || times.is_empty()));
 }

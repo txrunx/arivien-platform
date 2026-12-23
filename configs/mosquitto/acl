@@ -23,6 +23,10 @@ user arivien-notifier
 topic read arivien/alerts/#
 topic write arivien/status/phone
 
+user arivien-gateway
+topic read arivien/alerts/pending
+topic read arivien/alerts/notify
+
 # People and dashboards. Not the normalized topic: it carries raw camera messages.
 user operator
 topic read arivien/events/guarded

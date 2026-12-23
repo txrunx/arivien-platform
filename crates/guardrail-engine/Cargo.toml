@@ -1,6 +1,6 @@
 [package]
 name = "guardrail-engine"
-description = "Deterministic pass, suppress or hold decision before any agent"
+description = "Deterministic pass, suppress, hold or abstain decision before any agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

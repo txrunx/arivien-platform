@@ -83,11 +83,18 @@ impl Validator {
 
     /// The ontology and the policy name the same events that need a person.
     fn same_high_risk(&self, file: &Path) -> Result<(), String> {
-        let policy: Value = std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())).map_err(|e| format!("policy.json: {e}"))?;
+        let policy: Value = std::fs::read_to_string(file)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+            .map_err(|e| format!("policy.json: {e}"))?;
         let listed: Result<Vec<EventType>, _> = serde_json::from_value(policy["high_risk_events"].clone());
         let listed: BTreeSet<String> = listed.map_err(|e| format!("policy.json: {e}"))?.iter().map(|t| arv(&format!("{t:?}"))).collect();
         let classes: BTreeSet<String> = self.base.subjects(&graph::rdfs("subClassOf"), &arv("HighRiskEvent")).cloned().collect();
-        if listed == classes { Ok(()) } else { Err("policy.json and ontology.owl.ttl name different high-risk events".into()) }
+        if listed == classes {
+            Ok(())
+        } else {
+            Err("policy.json and ontology.owl.ttl name different high-risk events".into())
+        }
     }
 
     pub fn version(&self) -> &str {
@@ -123,7 +130,10 @@ impl Validator {
         let mut found: Vec<Violation> = self.shapes.iter().flat_map(|s| s.check(g, nodes)).collect();
         found.extend(g.contradictions().into_iter().map(|(node, a, b)| Violation {
             message: format!("{} cannot be both {} and {} (owl:disjointWith)", short(&node), short(&a), short(&b)),
-            node, path: None, shape: a, component: "NotConstraintComponent",
+            node,
+            path: None,
+            shape: a,
+            component: "NotConstraintComponent",
         }));
         found
     }

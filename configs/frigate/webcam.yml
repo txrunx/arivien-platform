@@ -1,0 +1,24 @@
+# Test with the webcam of this PC. Used by compose.webcam.yml, see docs/04-local-setup.md 4.4.
+mqtt:
+  enabled: true
+  host: mosquitto
+  user: frigate
+  password: "{FRIGATE_MQTT_PASSWORD}"
+tls:
+  enabled: false        # Caddy does TLS
+detectors:
+  cpu1: { type: cpu, num_threads: 3 }
+objects:
+  track: [person, dog, cat, bird]
+record:
+  enabled: false        # nothing is recorded, only one picture for each detected object
+snapshots: { enabled: true, retain: { default: 1 } }
+cameras:
+  webcam:
+    ffmpeg:
+      inputs:
+        - { path: "http://webcam:8090/webcam", input_args: preset-http-mjpeg-generic, roles: [detect] }
+    detect: { enabled: true, width: 1280, height: 720, fps: 5 }
+    zones:
+      # The whole picture is an area where nobody may be.
+      after_hours: { coordinates: "0,0,1,0,1,1,0,1", objects: [person, dog, cat, bird] }

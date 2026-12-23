@@ -1,11 +1,17 @@
-# Made by: make kg-infer. Do not edit. ontology-1.0.0;kg-1.0.0;glossary-1.0.0;shapes-1.0.0
+# Made by: make kg-infer. Do not edit. ontology-1.0.0;kg-1.1.0;glossary-1.1.0;shapes-1.0.0
 <https://arivien.local/id/camera/dock> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#Camera> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#hangsIn> <https://arivien.local/id/zone/loading_dock> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#isCameraOf> <https://arivien.local/id/site/main> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#locatedIn> <https://arivien.local/id/site/main> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#locatedIn> <https://arivien.local/id/zone/loading_dock> .
+<https://arivien.local/id/camera/webcam> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#Camera> .
+<https://arivien.local/id/camera/webcam> <https://arivien.local/ns#hangsIn> <https://arivien.local/id/zone/after_hours> .
+<https://arivien.local/id/camera/webcam> <https://arivien.local/ns#isCameraOf> <https://arivien.local/id/site/main> .
+<https://arivien.local/id/camera/webcam> <https://arivien.local/ns#locatedIn> <https://arivien.local/id/site/main> .
+<https://arivien.local/id/camera/webcam> <https://arivien.local/ns#locatedIn> <https://arivien.local/id/zone/after_hours> .
 <https://arivien.local/id/site/main> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#Site> .
 <https://arivien.local/id/site/main> <https://arivien.local/ns#hasCamera> <https://arivien.local/id/camera/dock> .
+<https://arivien.local/id/site/main> <https://arivien.local/ns#hasCamera> <https://arivien.local/id/camera/webcam> .
 <https://arivien.local/id/zone/after_hours> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#RestrictedZone> .
 <https://arivien.local/id/zone/after_hours> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#Zone> .
 <https://arivien.local/id/zone/after_hours> <https://arivien.local/ns#adjacentTo> <https://arivien.local/id/zone/entrance> .

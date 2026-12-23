@@ -31,6 +31,7 @@ dt{color:var(--soft)}dd{overflow-wrap:anywhere}
 input{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid #3b565b;border-radius:8px;padding:10px 12px;margin:4px 0 12px}
 label{font-size:14px;color:var(--soft)}
 .do{display:flex;flex-wrap:wrap;gap:8px}
+.do span{flex:1 1 150px;align-self:center;padding-top:12px}
 .do button{flex:1 1 150px;border-radius:8px;padding:10px 14px;font-weight:600;border:1px solid #3b565b}
 .do .yes{background:var(--mint);color:#06211c;border-color:var(--mint)}
 .do button:disabled{opacity:.5;cursor:wait}
@@ -46,8 +47,22 @@ a{color:var(--mint)}
 details{border-top:1px solid var(--line);margin-top:14px;padding-top:4px;font-size:14px}
 summary{cursor:pointer;color:var(--soft);min-height:44px;display:flex;align-items:center}
 summary::before{content:"+";width:18px}details[open] summary::before{content:"\2212"}
+#live{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-top:20px}
+figure{position:relative;background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+figure img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain}
+figcaption{position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:8px;background:#0b1719d9;border-radius:8px;padding:4px 10px;font-size:14px;font-weight:600}
+figcaption::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--red)}
+figure.off figcaption::before{background:none;border:2px solid var(--soft)}
+figure.off img{opacity:.25}
+figure button{position:absolute;right:8px;bottom:8px;background:#0b1719d9;border-radius:8px;padding:4px 12px;font-size:14px}
+.photo{border-radius:8px;margin-top:14px}
 .empty{text-align:center;color:var(--soft);padding:56px 16px}
 .empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:4px}
+@media(min-width:1080px){
+  .cams header,.cams main{max-width:1500px}
+  .cams main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(380px,1fr);gap:0 24px;align-items:start}
+  .cams #live{position:sticky;top:20px}
+}
 @media(max-width:480px){nav button{padding-left:8px;padding-right:8px;font-size:15px}}
 </style>
 <header>
@@ -55,6 +70,8 @@ summary::before{content:"+";width:18px}details[open] summary::before{content:"\2
   <h1>Arivien</h1><span id="who"></span>
 </header>
 <main>
+  <section id="live" aria-label="Live cameras" hidden></section>
+  <div id="side">
   <nav role="tablist">
     <button role="tab" data-list="waiting">Needs you<span id="count" hidden></span></button>
     <button role="tab" data-list="decided">Answered</button>
@@ -73,28 +90,62 @@ summary::before{content:"+";width:18px}details[open] summary::before{content:"\2
     <div id="answers" aria-live="polite"></div>
   </section>
   <div id="list" aria-live="polite"></div>
+  </div>
 </main>
 <script>
 const post=body=>({method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify(body)});
 const $=id=>document.getElementById(id),list=$('list');
 let tab='waiting',shown='',moved=0;
 // A new alert pushes the others down. A click just after that was meant for another alert.
-new ResizeObserver(()=>moved=Date.now()).observe(document.querySelector('main'));
+new ResizeObserver(()=>moved=Date.now()).observe($('side'));
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 const plain=s=>s?String(s).replaceAll('_',' '):'';
 const upper=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const clock=t=>new Date(t*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 function ago(t){const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min ago':m<1440?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'}
 function stay(s){return s<90?Math.round(s)+' seconds':Math.round(s/60)+' minutes'}
-const reasons={high_risk_event:'This kind of event always needs a person.',policy_unavailable:'The rules for tools could not be read.',summary_without_source:'The assistant did not name its source.',budget_exhausted:'The assistant reached its limit and stopped.',agent_failed:'The assistant did not work.',rejected_too_often:'The assistant did not find an allowed way.',validator_unavailable:'The rule check did not answer.',agent_asks_a_person:'The assistant asks you to look.',policy_asks_a_person:'The rules ask for a person.',shapes:'The alert broke a rule.',denied_tool:'The assistant asked for a forbidden tool.'};
-function card({title,alert:a,answer}){
+const reasons={high_risk_event:'This kind of event always needs a person.',policy_unavailable:'The rules for tools could not be read.',summary_without_source:'The assistant did not name its source.',budget_exhausted:'The assistant reached its limit and stopped.',agent_failed:'The assistant did not work.',rejected_too_often:'The assistant did not find an allowed way.',validator_unavailable:'The rule check did not answer.',agent_asks_a_person:'The assistant asks you to look.',policy_asks_a_person:'The rules ask for a person.',shapes:'The alert broke a rule.',denied_tool:'The assistant asked for a forbidden tool.',policy_for_other_semantics:'The settings changed, and the rules were not checked for them yet.',picture_shows:'A word in the picture text needs a look.'};
+// Live pictures, with the boxes that Frigate draws. The next one is asked for when the last one is here.
+function camera(name){
+  const f=el('figure'),img=el('img'),cap=el('figcaption'),big=el('button','Full screen');
+  let good=0;
+  const state=()=>{const on=Date.now()-good<8000;f.classList.toggle('off',!on);cap.textContent=(on?'Live: ':'No picture: ')+plain(name)};
+  const next=()=>{if(document.hidden)return setTimeout(next,500);img.src='/camera/live/'+encodeURIComponent(name)+'?t='+Date.now()};
+  img.alt='Live picture of camera '+plain(name);
+  img.onload=()=>{good=Date.now();state();setTimeout(next,150)};
+  img.onerror=()=>{state();setTimeout(next,2000)};
+  big.onclick=()=>document.fullscreenElement?document.exitFullscreen():f.requestFullscreen();
+  f.append(img,cap,big);state();next();return f;
+}
+fetch('/camera/list').then(r=>r.ok?r.text():'').then(t=>{
+  const names=t.split(',').map(s=>s.trim()).filter(Boolean);
+  if(!names.length)return;
+  document.body.classList.add('cams');$('live').hidden=false;$('live').append(...names.map(camera));
+}).catch(()=>{});
+// Blurred at first. The clear one comes from Frigate, only when somebody asks for it.
+const noPhoto=new Set();  // too old, or from the pretend camera
+function photo(a){
+  const id=a.alert_id.split(':')[0];if(!a.picture||noPhoto.has(id))return '';
+  const f=el('figure',null,'photo'),img=el('img'),b=el('button');
+  const show=clear=>{
+    img.alt=(clear?'Clear':'Blurred')+' picture of what the camera saw';img.src='/camera/'+(clear?'photo/':'blurred/')+encodeURIComponent(id);
+    b.textContent=clear?'Blur again':'Show clear picture';b.onclick=()=>show(!clear);
+    img.onerror=()=>{if(clear){show(false);b.disabled=true;b.textContent='No clear picture'}else{noPhoto.add(id);f.remove()}};
+  };
+  img.loading='lazy';show(false);f.append(img,b);return f;
+}
+function card({title,alert:a,answer,ticket}){
   const c=el('article'),facts=el('dl'),fact=(k,v)=>{if(v)facts.append(el('dt',k),el('dd',v))};
-  c.append(el('h2',title),el('p',clock(a.started_at||a.created_at)+', '+ago(a.created_at),'when'),facts);
+  c.append(el('h2',title),el('p',clock(a.started_at||a.created_at)+', '+ago(a.created_at),'when'),photo(a),facts);
   fact('Where',[upper(plain(a.zone)),'camera '+plain(a.camera)].filter(Boolean).join(', '));
   fact('Seen',upper(plain(a.label)||'object')+(a.duration_s!=null?' for '+stay(a.duration_s)+' when the alert was sent':''));
   const before=(a.observations||[]).find(o=>o.tool==='zone_history');
   if(before?.result?.Ok)fact('Before',before.result.Ok.count?(before.result.Ok.count===1?'Once':before.result.Ok.count+' times')+' here in the 24 hours before':'Not in the 24 hours before');
+  const near=((a.observations||[]).find(o=>o.tool==='related_events')?.result?.Ok?.citations||[]).map(s=>s.snippet);
+  fact('Other cameras',near.slice(0,3).join('. ')+(near.length>3?'. And '+(near.length-3)+' more':''));
+  fact('Picture (AI, may be wrong)',a.caption);
   fact('Why you',(a.escalation_reasons||[]).map(r=>reasons[r.split(':')[0]]||r).join(' '));
+  if(a.degraded_context)fact('Not known',[...new Set((a.failures||[]).filter(f=>f.layer==='tool').map(f=>unknown[f.what.split(':')[0]]||plain(f.what.split(':')[0])))].join(', '));
   const video=el('a','Open Frigate');video.href='https://'+location.hostname+':8444/';video.target='_blank';video.rel='noopener';
   facts.append(el('dt','Video'),el('dd'));facts.lastChild.append(video);
   fact('To approve',(a.actions_awaiting_approval||[]).map(plain).join(', '));
@@ -105,13 +156,25 @@ function card({title,alert:a,answer}){
     p.append(el('b',answer.verdict==='approved'?'Real':'False alarm'),' '+answer.person+', '+clock(answer.decided_at));
     if(answer.note)p.append(el('div',answer.note));
     c.append(p);
+    if(ticket||answer.verdict==='approved'&&(answer.actions||[]).includes('create_ticket'))c.append(ticketRow(a,ticket));
   }
   return c;
+}
+function ticketRow(a,t){
+  const row=el('div',null,'do'),text=el('span',t?'Ticket '+t.id+(t.open?' is open':' was closed by '+t.closed_by):'The ticket is not open yet.','when');
+  row.append(text);
+  if(!t||t.open){
+    const b=el('button',t?'Close ticket':'Open ticket');
+    b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/ticket',post({alert_id:a.alert_id,do:t?'close':'open'}));problem(r.ok?'':'The ticket was not changed: '+(await r.json()).error)}catch{problem('The ticket was not changed: no connection to Arivien.')}shown='';load()};
+    row.append(b);
+  }
+  return row;
 }
 // How it was decided: opened on request, from the stored trace.
 const heldWhy={semantic_shapes:'the rule check refused it or did not answer',known_zone:'its zone is not in the settings',min_score:'the camera gave no score',rules_available:'the settings could not be read',decision_stored:'the decision could not be saved'};
 const outcome={ran:'done',rejected:'rejected',failed:'failed',denied:'forbidden',waits_for_approval:'waits for you'};
-const tools={zone_history:'Looked up earlier events here',search_events:'Searched for similar events',send_notification:'Wanted to send a plain message',request_human_review:'Asked for a person'};
+const unknown={zone_history:'earlier events here',related_events:'other cameras',redacted_snapshot:'the picture',search_events:'similar events',search_history_summary:'the last days',ask_site_docs:'the site rules'};
+const tools={zone_history:'Looked up earlier events here',related_events:'Looked at other cameras',redacted_snapshot:'Looked at the blurred picture',search_history_summary:'Read the summary of the last days',ask_site_docs:'Read the site rules',annotate_event:'Wrote a note',create_ticket:'Ticket',search_events:'Searched for similar events',send_notification:'Wanted to send a plain message',request_human_review:'Asked for a person'};
 const last=s=>s?plain(String(s).split(/[#/]/).pop()):'';
 function how(a){
   const d=el('details'),box=el('div');d.dataset.key=a.alert_id;d.append(el('summary','How this was decided'),box);
@@ -128,6 +191,8 @@ function how(a){
       t.agent.forEach((c,i)=>{const why=c.detail?.result?.Err;row(i?'':'Assistant',(tools[c.tool]||plain(c.tool))+': '+(outcome[c.outcome]||c.outcome)+(why?', '+why.replace(/^rejected: /,''):''))});
       const bad=t.shacl.filter(s=>!s.conforms).length;
       row('Rule checks',t.shacl.length+' done, '+(bad?bad+' refused something':'all fine'));
+      row('Unusual',(t.audit?.unusual_order||[]).map(plain).join(', '));
+      row('Not working',(t.audit?.failures||[]).map(f=>plain(f.what)).join(', '));
       row('Trace',t.trace_id);
       box.replaceChildren(f);
     }catch{box.replaceChildren(el('p','Not available.'))}
@@ -137,7 +202,7 @@ function how(a){
 function form(a,title){
   const f=el('div'),label=el('label','Note, if you like'),note=el('input'),row=el('div',null,'do');
   note.maxLength=500;note.dataset.id=a.alert_id;label.append(note);
-  for(const [text,verdict,cls] of [['It is real','approved','yes'],['False alarm','rejected','']]){
+  for(const [text,verdict,cls] of [[(a.actions_awaiting_approval||[]).includes('create_ticket')?'It is real, open ticket':'It is real','approved','yes'],['False alarm','rejected','']]){
     const b=el('button',text,cls);b.setAttribute('aria-label',text+': '+title);
     b.onclick=async()=>{
       if(Date.now()-moved<800)return;
@@ -145,7 +210,8 @@ function form(a,title){
       try{
         const r=await fetch('/api/decide',post({alert_id:a.alert_id,verdict,note:note.value}));
         const gone=r.ok||r.status===409||r.status===404;
-        problem(r.ok?'':'Your answer was not saved. '+(await r.json()).error);
+        const said=await r.json();
+        problem(!r.ok?'Your answer was not saved. '+said.error:said.ticket_error?'Your answer is saved, but the ticket is not open yet: '+said.ticket_error+'. Open it under Answered.':'');
         if(gone)f.closest('article').remove();else row.querySelectorAll('button').forEach(x=>x.disabled=false);
       }catch{problem('Your answer was not saved: no connection to Arivien.');row.querySelectorAll('button').forEach(x=>x.disabled=false)}
       shown='';load();

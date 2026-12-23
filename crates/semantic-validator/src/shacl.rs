@@ -207,7 +207,12 @@ mod tests {
 
     #[test]
     fn an_unknown_constraint_is_refused() {
-        for bad in ["sh:property [ sh:path a:p ; sh:pattern \"x\" ]", "sh:closed true", "sh:property [ sh:path [ sh:inversePath a:p ] ; sh:minCount 1 ]", "sh:property [ sh:path a:p ]"] {
+        for bad in [
+            "sh:property [ sh:path a:p ; sh:pattern \"x\" ]",
+            "sh:closed true",
+            "sh:property [ sh:path [ sh:inversePath a:p ] ; sh:minCount 1 ]",
+            "sh:property [ sh:path a:p ]",
+        ] {
             assert!(shapes(&format!("a:S a sh:NodeShape ; sh:targetClass a:T ; {bad} .")).is_err(), "{bad}");
         }
     }

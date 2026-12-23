@@ -7,13 +7,54 @@
 		import /run/secrets/caddy_users
 	}
 }
+(frigate_picture) {
+	reverse_proxy frigate:5000 {
+		header_up -Authorization
+		header_down Cache-Control "private, no-store"
+	}
+}
 # Approval screen. The two headers replace whatever a browser sends in their place.
 :8443 {
 	import login
-	reverse_proxy arivien-console:8080 {
-		header_up X-Arivien-User {http.auth.user.id}
-		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
-		header_up -Authorization
+	# Pictures for the screen. Port 5000 of Frigate asks for no login, so only these two
+	# addresses are passed on, with a fixed query. An alert shows its blurred picture first.
+	@live {
+		method GET
+		path_regexp live ^/camera/live/([a-z0-9_-]+)$
+	}
+	handle @live {
+		rewrite * /api/{re.live.1}/latest.jpg?h=720&bbox=1&timestamp=0
+		import frigate_picture
+	}
+	@blurred {
+		method GET
+		path_regexp blurred ^/camera/blurred/([0-9]+\.[0-9]+-[a-z0-9]+)$
+	}
+	handle @blurred {
+		rewrite * /picture/{re.blurred.1}
+		reverse_proxy arivien-redactor:8080 {
+			header_up -Authorization
+			header_down Cache-Control "private, no-store"
+		}
+	}
+	@photo {
+		method GET
+		path_regexp photo ^/camera/photo/([0-9]+\.[0-9]+-[a-z0-9]+)$
+	}
+	handle @photo {
+		rewrite * /api/events/{re.photo.1}/snapshot.jpg?bbox=1&h=720
+		import frigate_picture
+	}
+	handle /camera/list {
+		header Cache-Control no-store
+		respond "{$CAMERAS}"
+	}
+	handle {
+		reverse_proxy arivien-console:8080 {
+			header_up X-Arivien-User {http.auth.user.id}
+			header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
+			header_up -Authorization
+		}
 	}
 }
 :8444 {

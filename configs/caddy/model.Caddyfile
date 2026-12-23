@@ -1,0 +1,20 @@
+# From arivien-core to the language model, and only to its chat address.
+{
+	admin off
+	auto_https off
+}
+:8080 {
+	@chat {
+		method POST
+		path /v1/chat/completions
+	}
+	handle @chat {
+		reverse_proxy http://model-host:{$MODEL_PORT} {
+			header_up Authorization "Bearer {file./run/secrets/model_key}"
+		}
+	}
+	handle /health {
+		respond "ok"
+	}
+	respond 404
+}

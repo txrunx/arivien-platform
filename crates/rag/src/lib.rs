@@ -24,6 +24,9 @@ pub struct RagQuery {
     pub filters: RagFilters,
     /// Can only make the budget of retrievers.yaml smaller.
     pub budget: Option<RagBudget>,
+    /// The trace this question belongs to. Without it a new one begins.
+    #[serde(default)]
+    pub trace_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -49,7 +52,7 @@ pub struct RagBudget {
 #[serde(rename_all = "snake_case")]
 pub enum CitationKind {
     Event,
-    /// SEAM (MiniCPM-V): captions of redacted pictures. None exist yet.
+    /// What a local model said about a blurred picture. It can be wrong.
     Clip,
     Document,
     Summary,
@@ -183,7 +186,14 @@ impl Engine<'_> {
         let mut q = read(&query.text);
         let mut used = RagBudget { max_loops: 0, ..Default::default() };
         let own = self.semantics.site();
-        let abstain = |route, reason: &'static str, words: &[String], used| RagAnswer { answer: self.config.sentence(reason, words), citations: vec![], route, abstained: true, reason: Some(reason), budget_used: used };
+        let abstain = |route, reason: &'static str, words: &[String], used| RagAnswer {
+            answer: self.config.sentence(reason, words),
+            citations: vec![],
+            route,
+            abstained: true,
+            reason: Some(reason),
+            budget_used: used,
+        };
         if q.private {
             return Ok(abstain(Route::Refused, "private", &[], used));
         }
@@ -232,9 +242,12 @@ impl Engine<'_> {
                 kind: match c.kind.as_str() {
                     "document" => CitationKind::Document,
                     "summary" => CitationKind::Summary,
+                    "clip" => CitationKind::Clip,
                     _ => CitationKind::Event,
                 },
-                ref_id: c.ref_id.clone(), snippet: c.text.clone(), score: *score,
+                ref_id: c.ref_id.clone(),
+                snippet: c.text.clone(),
+                score: *score,
             })
             .collect();
         Ok(RagAnswer { answer: write(&q, &kept, found.total), citations, route: q.route, abstained: false, reason: None, budget_used: used })
@@ -243,8 +256,10 @@ impl Engine<'_> {
     fn budget(&self, asked: Option<RagBudget>) -> RagBudget {
         let most = self.config.budget;
         asked.map_or(most, |a| RagBudget {
-            top_k: a.top_k.clamp(1, most.top_k), max_rerank: a.max_rerank.clamp(1, most.max_rerank),
-            max_context_tokens: a.max_context_tokens.clamp(1, most.max_context_tokens), max_loops: a.max_loops.clamp(1, most.max_loops),
+            top_k: a.top_k.clamp(1, most.top_k),
+            max_rerank: a.max_rerank.clamp(1, most.max_rerank),
+            max_context_tokens: a.max_context_tokens.clamp(1, most.max_context_tokens),
+            max_loops: a.max_loops.clamp(1, most.max_loops),
         })
     }
 
@@ -259,7 +274,7 @@ impl Engine<'_> {
         let labels = extra.label.as_deref().map(|l| [g.resolve(l).unwrap_or(l).to_string()].into()).unwrap_or_else(|| q.labels.clone());
         let labels = (!labels.is_empty()).then(|| {
             // Stored labels are words of the camera software. The glossary says what they are.
-            let mut stored = self.index.db.prepare_cached("SELECT DISTINCT label FROM chunks WHERE label IS NOT NULL").expect("fixed query");
+            let mut stored = self.index.db.prepare("SELECT DISTINCT label FROM chunks WHERE label IS NOT NULL").expect("fixed query");
             let stored: Vec<String> = stored.query_map([], |r| r.get(0)).map(|r| r.flatten().collect()).unwrap_or_default();
             stored.into_iter().filter(|l| g.resolve(l).is_some_and(|c| labels.iter().any(|wanted| g.is_a(c, wanted)))).collect()
         });
@@ -311,11 +326,16 @@ impl Engine<'_> {
             let (s, e) = (c.starts.unwrap_or_default(), c.ends.unwrap_or_default());
             match f.range {
                 None => c.ref_id.starts_with("summary:week:"),
-                Some((from, to)) => (s - from).abs() < slack && (e - to).abs() < slack || c.ref_id.starts_with("summary:day:") && s >= from - 86400.0 && e <= to + 86400.0 && e > from && s < to,
+                Some((from, to)) => {
+                    (s - from).abs() < slack && (e - to).abs() < slack
+                        || c.ref_id.starts_with("summary:day:") && s >= from - 86400.0 && e <= to + 86400.0 && e > from && s < to
+                }
             }
         });
         // The period itself is better than its days.
-        if let Some(i) = fits.iter().position(|c| f.range.is_some_and(|(from, to)| (c.starts.unwrap_or_default() - from).abs() < slack && (c.ends.unwrap_or_default() - to).abs() < slack)) {
+        if let Some(i) = fits.iter().position(|c| {
+            f.range.is_some_and(|(from, to)| (c.starts.unwrap_or_default() - from).abs() < slack && (c.ends.unwrap_or_default() - to).abs() < slack)
+        }) {
             fits = vec![fits.swap_remove(i)];
         }
         fits.truncate(if f.range.is_none() { 1 } else { limit.top_k });
@@ -353,9 +373,9 @@ impl Engine<'_> {
                 points.entry(c.ref_id.clone()).and_modify(|x| x.0 = if flags.rag_fusion { x.0 + p } else { x.0.max(p) }).or_insert((p, c));
             }
         }
-        let mut best: Vec<(f32, Chunk)> = points.into_values().filter(|(_, c)| q.clock.is_none_or(|h| c.starts.is_none_or(|s| within(s, h, self.semantics.timezone())))).collect();
-        let order = |v: &mut Vec<(f32, Chunk)>| v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.ref_id.cmp(&b.1.ref_id)));
-        order(&mut best);
+        let mut best: Vec<(f32, Chunk)> =
+            points.into_values().filter(|(_, c)| q.clock.is_none_or(|h| c.starts.is_none_or(|s| within(s, h, self.semantics.timezone())))).collect();
+        best.sort_by(index::best_then_newest);
         best.truncate(limit.max_rerank);
         let compared = best.len();
 
@@ -367,7 +387,7 @@ impl Engine<'_> {
             *score = if flags.rerank || relevant < self.config.min_relevance { relevant } else { self.config.min_relevance + *score };
         }
         if flags.rerank {
-            order(&mut best);
+            best.sort_by(index::best_then_newest);
         }
         event_store::telemetry::observe("rag_rerank_latency_ms", started.elapsed().as_secs_f64() * 1000.0);
         best.retain(|(s, _)| *s >= self.config.min_relevance);
@@ -386,13 +406,23 @@ impl Engine<'_> {
         }
         let has = about(c);
         // A word counts when the source has it, or another word for the same thing.
-        let same = |t: &String| q.concepts.iter().map(|k| self.semantics.glossary.labels(k)).any(|labels| {
-            let labels: Vec<BTreeSet<String>> = labels.iter().map(|l| stems(l).into_iter().collect()).collect();
-            labels.iter().any(|l| l.contains(t)) && labels.iter().any(|l| !l.is_empty() && l.is_subset(&has))
-        });
+        let same = |t: &String| {
+            q.concepts.iter().map(|k| self.semantics.glossary.labels(k)).any(|labels| {
+                let labels: Vec<BTreeSet<String>> = labels.iter().map(|l| stems(l).into_iter().collect()).collect();
+                labels.iter().any(|l| l.contains(t)) && labels.iter().any(|l| !l.is_empty() && l.is_subset(&has))
+            })
+        };
         // "cleaner" and "cleaning" begin alike: worth less than the same word.
         let alike = |t: &String| t.len() >= 5 && has.iter().any(|h| h.len() >= 5 && h.get(..5) == t.get(..5));
-        let worth = |t: &String| if has.contains(t) || same(t) { 1.0 } else if alike(t) { 0.7 } else { 0.0 };
+        let worth = |t: &String| {
+            if has.contains(t) || same(t) {
+                1.0
+            } else if alike(t) {
+                0.7
+            } else {
+                0.0
+            }
+        };
         let covered = terms.iter().map(worth).sum::<f32>() / terms.len() as f32;
         let head: BTreeSet<String> = stems(c.text.split(':').next().unwrap_or_default()).into_iter().collect();
         let in_head = terms.iter().filter(|t| head.contains(*t)).count() as f32 / terms.len() as f32;
@@ -402,10 +432,14 @@ impl Engine<'_> {
     /// Replaces words that nobody knows by the nearest word that is known.
     fn repair(&self, words: &[String], cameras: &[String]) -> Option<String> {
         let g = &self.semantics.glossary;
-        let mut known: BTreeSet<String> = self.semantics.zones().flat_map(|(z, _)| text::words(&z.replace('_', " "))).chain(cameras.iter().flat_map(|c| text::words(c))).collect();
+        let mut known: BTreeSet<String> =
+            self.semantics.zones().flat_map(|(z, _)| text::words(&z.replace('_', " "))).chain(cameras.iter().flat_map(|c| text::words(c))).collect();
         known.extend(g.words().flat_map(text::words));
         known.extend(self.config.words.document.iter().chain(&self.config.words.summary).flat_map(|w| text::words(w)));
-        known.extend(["yesterday", "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "night", "week", "camera"].map(String::from));
+        known.extend(
+            ["yesterday", "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "night", "week", "camera"]
+                .map(String::from),
+        );
         let stems: BTreeSet<String> = known.iter().map(|w| stem(w)).collect();
         let mut changed = false;
         let better = words.iter().map(|w| {
@@ -414,10 +448,13 @@ impl Engine<'_> {
             }
             let most = if w.len() >= 7 { 2 } else { 1 };
             let near = known.iter().map(|k| (distance(w, k), k)).filter(|(d, k)| *d <= most && k.len() >= 4).min();
-            near.map_or_else(|| w.clone(), |(_, k)| {
-                changed = true;
-                k.clone()
-            })
+            near.map_or_else(
+                || w.clone(),
+                |(_, k)| {
+                    changed = true;
+                    k.clone()
+                },
+            )
         });
         let better = better.collect::<Vec<_>>().join(" ");
         changed.then_some(better)
@@ -451,7 +488,7 @@ fn corpora(route: Route) -> &'static [&'static str] {
         Route::Structured | Route::Graph => &["event"],
         Route::Summary => &["event", "summary"],
         Route::Document => &["document"],
-        Route::Semantic | Route::Refused => &["event", "document"],
+        Route::Semantic | Route::Refused => &["event", "clip", "document"],
     }
 }
 

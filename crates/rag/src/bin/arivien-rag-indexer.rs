@@ -27,13 +27,21 @@ fn main() {
     let config = Config::load(format!("{dir}/rag")).unwrap_or_else(|e| stop(e));
     let index = Index::open(env("INDEX_PATH", "/index/rag.db")).unwrap_or_else(|e| stop(format!("index: {e}")));
     let indexer = Indexer {
-        index: &index, semantics: &semantics, graph: validator.graph(), embedder: &HashEmbedder,
-        multi_representation: config.flags.multi_representation, summaries: config.flags.summaries,
+        index: &index,
+        semantics: &semantics,
+        graph: validator.graph(),
+        embedder: &HashEmbedder,
+        multi_representation: config.flags.multi_representation,
+        summaries: config.flags.summaries,
     };
     // Vectors of another model, or texts made with other settings, cannot be mixed.
     let version = format!("{};{};{};{:?}", HashEmbedder.name(), semantics.version(), validator.version(), config.flags);
     if once || index.meta("version").as_deref() != Some(&version) {
-        index.db.execute_batch("DELETE FROM chunks; DELETE FROM words;").and_then(|()| index.set_meta("version", &version)).unwrap_or_else(|e| stop(e.to_string()));
+        index
+            .db
+            .execute_batch("DELETE FROM chunks; DELETE FROM words;")
+            .and_then(|()| index.set_meta("version", &version))
+            .unwrap_or_else(|e| stop(e.to_string()));
     }
     let (events_db, docs) = (env("DB_PATH", "/data/arivien.db"), PathBuf::from(env("DOCS_DIR", "/site-docs")));
     let pause = Duration::from_secs_f64(env_num("RAG_INDEX_EVERY_S", 10.0).max(1.0));
@@ -49,7 +57,8 @@ fn main() {
         // Two minutes twice: a decision may be stored a moment after its time stamp.
         let since = last.map(|t| t - 120.0).filter(|_| started - full < FULL_EVERY_S);
         let work = || {
-            let store = Connection::open_with_flags(&events_db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
+            let store =
+                Connection::open_with_flags(&events_db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
             store.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
             let events = indexer.events(&store, since).map_err(|e| e.to_string())?;
             let documents = indexer.documents(&docs)?;
@@ -66,7 +75,12 @@ fn main() {
                 let _ = std::fs::write("/tmp/alive", "");
                 if events != Default::default() || documents != Default::default() || once {
                     let counts = json!({"events": index.count("event"), "summaries": index.count("summary"), "documents": index.count("document")});
-                    telemetry::log(SERVICE, "info", "indexed", json!({"changed": events.new_or_changed + documents.new_or_changed, "removed": events.removed + documents.removed, "index": counts}));
+                    telemetry::log(
+                        SERVICE,
+                        "info",
+                        "indexed",
+                        json!({"changed": events.new_or_changed + documents.new_or_changed, "removed": events.removed + documents.removed, "index": counts}),
+                    );
                 }
             }
             Err(error) => {

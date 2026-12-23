@@ -1,6 +1,4 @@
-# Reserved for the cloud gateway. There is no gateway service yet, so this file adds none
-# and starting it sends nothing anywhere. What exists is the gate that decides which
-# fields may leave: crates/event-store/src/cloud_gate.rs. What must be built:
-# docs/05-cloud-setup.md. The service arivien-gateway will be added here, with the profile
-# cloud-gateway and the networks arivien-core and arivien-cloud-egress.
+# The site with the cloud gateway. The service is in docker-compose.yml, profile cloud-gateway.
+# Set CLOUD_URL and CLOUD_DIR in .env first, see docs/05-cloud-setup.md. Then:
+#   docker compose -f compose.cloud-gateway.yml --profile core --profile cloud-gateway up -d
 include: [docker-compose.yml]

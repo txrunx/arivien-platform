@@ -1,10 +1,10 @@
 # Arivien Platform: cloud setup
 
-**Covers:** the design of a later, optional cloud. **There is no Arivien cloud to set up yet**, and
-[`compose.cloud-gateway.yml`](../compose.cloud-gateway.yml) is only a marked place for it. What exists
-is the classification gate in `crates/event-store/src/cloud_gate.rs`, with tests. The only service
-that sends anything out is `arivien-notifier`, for phone messages, after somebody connected a phone.
-It uses this gate. Status: [ledger](00-coverage.md#ps-production-system).
+**Covers:** the design of a later, optional cloud, and the part on the site that exists. **There is no
+Arivien cloud to connect to yet.** What exists is `arivien-gateway`, which sends alerts through the
+classification gate in `crates/event-store/src/cloud_gate.rs`. It was tested against a pretend cloud
+on the same computer, and it is off by default. The only other service that sends anything out is
+`arivien-notifier`, for phone messages, after somebody connected a phone. It uses the same gate. Status: [ledger](00-coverage.md#ps-production-system).
 
 **Contents:** [5.1 Principles](#51-principles) · [5.2 Hybrid topology](#52-hybrid-topology) · [5.3 Site gateway responsibilities and classification gate](#53-site-gateway-responsibilities-and-classification-gate) · [5.4 Cloud component table](#54-cloud-component-table) · [5.5 IaC layout and resources](#55-iac-layout-and-resources) · [5.6 Cloud security](#56-cloud-security) · [5.7 Cost and operations controls](#57-cost-and-operations-controls) · [5.8 Setup steps](#58-setup-steps) · [5.9 Explicit cloud non-goals](#59-explicit-cloud-non-goals) · [5.10 Compliance checks](#510-compliance-checks)
 
@@ -50,8 +50,23 @@ All connections start on the site. No port is opened for the cloud.
 ## 5.3 Site gateway responsibilities and classification gate
 
 `arivien-gateway` (profile `cloud-gateway`, networks `arivien-core` and
-`arivien-cloud-egress`) will read `arivien/alerts/#`, call `cloud_gate::classify`, send
-the result, keep unsent records on disk, and collect signed proposals.
+`arivien-cloud-egress`) reads `arivien/alerts/#`, calls `cloud_gate::classify` and sends the
+result as JSON with `POST` to `CLOUD_URL`:
+
+- Only `https`, only with the certificate of the site (mTLS), only to a server that `ca.crt` signed.
+  It follows no redirects.
+- An alert counts as sent when the cloud answers with a 2xx status. Until then it waits in the
+  broker, and is tried again with longer pauses, for one day (`CLOUD_GIVE_UP_S`).
+- The SHA-256 of exactly what left is in the log line and in the span, so an audit can compare it
+  with what the cloud received.
+- The queue is the one of the broker: 100,000 messages and 14 days. When it is full, the **newest**
+  message is refused. The plan wanted the oldest to go.
+- **Not built:** collecting signed proposals, sampling of traces.
+
+```bash
+# .env: CLOUD_URL=https://..., CLOUD_DIR=./secrets/cloud with ca.crt, site.crt and site.key
+docker compose --profile core --profile cloud-gateway up -d
+```
 
 The gate works in two steps:
 
@@ -149,5 +164,5 @@ To be followed when the parts exist. Each step has a check.
 | 4 | With a long text that could be a picture | Dropped | Tested, same test |
 | 5 | With camera and summary | Both removed | Tested: `only_listed_fields_leave` |
 | 6 | Try the internet from `arivien-core` | No connection | The network is `internal` |
-| 7 | Record the gateway's traffic for a day | Only allow-listed fields | When the gateway exists |
+| 7 | Record what the gateway sends | Only allow-listed fields | Tested with a pretend cloud: `make acceptance`. For a day: when the cloud exists |
 | 8 | Search the cloud store for forbidden fields | Nothing | When the cloud exists |

@@ -4,7 +4,7 @@
 this way ([01-architecture.md](01-architecture.md)). The sizes in 4.1 are estimates, not
 measurements, and no real camera has been connected yet.
 
-**Contents:** [4.1 Hardware sizing by camera count](#41-hardware-sizing-by-camera-count) · [4.2 OS and base packages](#42-os-and-base-packages) · [4.3 Complete Compose file with profiles](#43-complete-compose-file-with-profiles) · [4.4 Frigate config essentials](#44-frigate-config-essentials) · [4.5 .env.example](#45-envexample) · [4.6 Secrets provisioning](#46-secrets-provisioning) · [4.7 Security hardening checklist](#47-security-hardening-checklist) · [4.8 Semantics and policies](#48-semantics-and-policies) · [4.9 Golden-set and regression](#49-golden-set-and-regression) · [4.10 Smoke tests](#410-smoke-tests) · [4.11 Backup/restore](#411-backuprestore) · [4.12 Troubleshooting table](#412-troubleshooting-table) · [4.13 Make target reference](#413-make-target-reference)
+**Contents:** [4.1 Hardware sizing by camera count](#41-hardware-sizing-by-camera-count) · [4.2 OS and base packages](#42-os-and-base-packages) · [4.3 Complete Compose file with profiles](#43-complete-compose-file-with-profiles) · [4.4 Frigate config essentials](#44-frigate-config-essentials) · [4.5 .env.example](#45-envexample) · [4.6 Secrets provisioning](#46-secrets-provisioning) · [4.7 Security hardening checklist](#47-security-hardening-checklist) · [4.8 Semantics and policies](#48-semantics-and-policies) · [4.9 Golden-set and regression](#49-golden-set-and-regression) · [4.10 Smoke tests](#410-smoke-tests) · [4.11 Backup/restore](#411-backuprestore) · [4.12 Troubleshooting table](#412-troubleshooting-table) · [4.13 Make target reference](#413-make-target-reference) · [4.14 A local language model](#414-a-local-language-model)
 
 | You are | Read |
 |---|---|
@@ -22,7 +22,7 @@ site with the customer's cameras before you promise anything.
 | 1 to 4 | Intel N100 or similar | Intel graphics (OpenVINO) | 8 GB | 500 GB | 256mb |
 | 5 to 10 | Intel Core i5 | Intel graphics or Coral | 16 GB | 1 to 2 TB | 640mb |
 | 11 to 20 | Intel Core i7 | GPU or two accelerators | 32 GB | 4 TB | 1280mb |
-| Later, with MiniCPM-V | plus NVIDIA GPU, 12 GB or more | | 32 GB | | |
+| With a language model, see 4.14 | plus NVIDIA GPU, 12 GB or more | | 32 GB | | |
 
 The Arivien services themselves are small. Frigate decides the size.
 
@@ -52,10 +52,12 @@ repository. `compose.local.yml` only includes it.
 
 | Profile | Services |
 |---|---|
-| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-console`, `arivien-notifier`, `arivien-semantic-validator`, `opa`, `arivien-rag`, `arivien-rag-indexer`, `arivien-store`, `caddy` |
+| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-redactor`, `arivien-console`, `arivien-notifier`, `arivien-semantic-validator`, `opa`, `arivien-rag`, `arivien-rag-indexer`, `arivien-store`, `caddy` |
 | `frigate` | `frigate` |
 | `obs` | `otel-collector`, `prometheus`, `grafana` |
-| `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub` |
+| `agent` | `arivien-model`, the way to a local language model. See 4.14 |
+| `cloud-gateway` | `arivien-gateway`. See [05-cloud-setup.md](05-cloud-setup.md) |
+| `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub`, `site-stub` |
 
 | Address | Shows | Login |
 |---|---|---|
@@ -78,6 +80,27 @@ Edit `configs/frigate/config.yml`:
 Frigate opens at `https://localhost:8444` with its own login. Its first password is in
 `docker compose --profile frigate logs frigate`.
 
+### Test with the webcam of a Windows PC
+
+For a first look without a network camera. It needs Docker in WSL, and on Windows Python with
+`pip install opencv-python`.
+
+```bash
+python scripts/webcam.py --check      # Windows: does the camera work? Nothing is stored
+python scripts/webcam.py              # Windows: leave this window open
+# in WSL:
+docker compose -f docker-compose.yml -f compose.webcam.yml --profile core --profile frigate up -d
+```
+
+The whole picture is the zone `after_hours`: a person who stays 5 seconds leads to an alert. Dogs,
+cats and birds are recognised and suppressed. Video is not recorded, pictures of detections are kept
+for one day in Frigate. The camera is on only while Frigate runs.
+The approval screen shows it live with boxes, and a blurred picture on each alert. For other cameras, name them
+in `.env`: `CAMERAS=dock,entrance`. Frigate needs about 7 GB of disk
+space and 1 GB of memory. It prints the password of its user `admin` once, in its first log:
+`docker logs arivien-frigate-1 2>&1 | grep Password`. Settings:
+[`configs/frigate/webcam.yml`](../configs/frigate/webcam.yml).
+
 ## 4.5 .env.example
 
 `make up-core` copies it to `.env` once.
@@ -85,10 +108,14 @@ Frigate opens at `https://localhost:8444` with its own login. Its first password
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
-| `ARIVIEN_VERSION` | `0.4.0` | Image version |
+| `ARIVIEN_VERSION` | `0.5.0` | Image version. **Raise it in your own `.env` after an update** |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
 | `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 8, 4000, 0.05, 20 | Budgets for one event |
+| `PLANNER` | `mock` | Who chooses the steps. `compose.agent.yml` sets `hermes` |
+| `MODEL_HOST`, `MODEL_PORT` | `host-gateway`, `9931` | Where the language model listens. `host-gateway` = this computer |
+| `PICTURES_KEEP_DAYS` | `7` | Blurred pictures older than this are deleted |
+| `CLOUD_URL`, `CLOUD_DIR` | empty, `./secrets/cloud` | Cloud address, and the folder with its certificates |
 | `PHONE_FOR` | `pending` | `all` also sends information |
 | `PHONE_DETAILS` | `off` | `on` adds zone, camera and duration to the message |
 | `ARIVIEN_URL` | empty | Address that opens when you tap the message |
@@ -180,6 +207,13 @@ The guardrails read the files for each event, the normalizer only at its start. 
 Check with `make policy-check`, then `docker compose --profile core restart opa`. When the file and the
 running OPA differ, the stricter answer counts.
 
+| In `policy.json` | Meaning |
+|---|---|
+| `semantics` | The main version of each file in `semantics/` that these rules were written for. When `zones-2.0.0` comes and this says 1, a person decides about every alert until somebody has read the rules again and changed the number |
+| `picture_words` | A person looks when the text about the picture has one of these words |
+
+`cooldown_s` in `thresholds.yaml` joins alerts of the same kind at the same camera and zone. 0 switches it off.
+
 **Opening hours:** in `zones.yaml`, in the time zone of the site:
 
 ```yaml
@@ -212,7 +246,7 @@ section 3.15.
 make up-core      # build and start
 make health       # waits until everything is healthy
 make smoke        # a pretend person must lead to an alert
-make acceptance   # 41 checks: rules, shapes, questions, broken services, phone, answers
+make acceptance   # rules, shapes, questions, pictures, broken services, phone, answers, tickets, cloud
 ```
 
 `make acceptance` stops and restarts services for a moment. Do not run it on a site that
@@ -247,6 +281,8 @@ docker cp "$(docker compose --profile core ps -q arivien-store)":/backup ./backu
 | No event at all | Camera off, or no zone in Frigate | Frigate at port 8444 |
 | "Phone messages do not arrive" on the screen | Internet, topic or token | `make phone-test` shows the reason |
 | 502 in the browser | `obs` or `frigate` is not running | `make up-full` |
+| Alert `MessagesQuarantined` | Frigate sends something that nobody can read, often after an update | `make quarantine` shows message and reason |
+| A second person caused no alert | The cooldown of 30 seconds at the same place | `cooldown_s: 0` in `semantics/thresholds.yaml` |
 | "... could not be judged" on the screen | Events are held | `make trace EVENT=...` shows the reason |
 | `arivien-semantic-validator` restarts | Files in `semantics/` or `policies/` disagree | Its log names both places |
 | "The question service does not answer" | `arivien-rag` is down or its index is old | [06-rag.md](06-rag.md#11-failure-modes-and-operations) |
@@ -279,5 +315,38 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `trace EVENT=id` | How one event was understood and handled |
 | `rag-index` | Builds the index for questions anew |
 | `rag-eval`, `rag-eval-report` | Measures the answers, also for Prometheus |
-| `lint`, `dependency-audit` | Need `clippy` and `cargo-audit` |
+| `fmt` | Formats the Rust code |
+| `lint`, `dependency-audit` | Format check and clippy, `cargo-audit` |
 | `ci` | Everything that needs no running site |
+
+## 4.14 A local language model
+
+Optional. The model chooses the steps and writes the summary. It decides nothing: the rules, the
+shapes and OPA stay in charge, and a serious event always goes to a person.
+
+You need a model server that speaks the OpenAI chat format and can force an answer into a JSON
+schema: llama.cpp, vLLM or Ollama. The model stays on your site.
+
+```bash
+# Linux: start your model server on port 9931 with the key in secrets/model_key, then
+docker compose -f docker-compose.yml -f compose.agent.yml --profile core --profile agent up -d
+```
+
+On Windows with Docker in WSL, llama.cpp runs on Windows to reach the graphics card. This script starts
+it and connects both sides without opening a port to the network:
+
+```bash
+python scripts/model.py --server llama-server.exe --model model.gguf
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AGENT_MODEL` | `local` | Name of the model, when the server has more than one |
+| `AGENT_MAX_TOKENS`, `AGENT_MAX_SECONDS` | 16000, 60 | Budgets for one event with a model |
+| `VISION_URL` | empty | `http://arivien-model:8080` also asks for a description of the blurred picture |
+| `VISION_SECONDS` | 12 | Longest wait for that description |
+
+What to expect: a model with 1 billion parameters needed 2 to 5 seconds for an event. It chose
+sensible steps, and it wrote one wrong half-sentence in three summaries. Use a larger one for a customer.
+Its descriptions of blurred pictures were useless, so they are off. Details:
+[TEST_RESULTS.md](../TEST_RESULTS.md). When the model does not answer, a person gets the alert.

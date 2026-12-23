@@ -18,4 +18,5 @@ sha2.workspace = true
 tiny_http.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 tempfile.workspace = true

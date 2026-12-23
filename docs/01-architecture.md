@@ -1,6 +1,6 @@
 # Arivien Platform: architecture
 
-**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.4.0.
+**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.5.0.
 **Does not cover:** details of each part ([03-system-design.md](03-system-design.md)) and what is
 missing ([00-coverage.md](00-coverage.md)). **Later** means planned and not running today.
 
@@ -19,7 +19,7 @@ businesses. It runs on the customer's own computer.
 
 1. Frigate is the only detection pipeline.
 2. Only the normalizer reads `frigate/events`.
-3. Fixed rules decide pass, suppress or hold. No AI model does.
+3. Fixed rules decide pass, suppress, hold or abstain. No AI model does.
 4. The agent works inside hard budgets for steps, tokens, cost and time.
 5. When something is missing, events are held and tools are denied.
 6. Personal data is removed before an agent sees an event.
@@ -43,6 +43,7 @@ flowchart TB
     subgraph core["network arivien-core, no internet"]
       norm["arivien-normalizer<br/>L1 normalization"]
       guard["arivien-guardrails<br/>L2 fixed rules, redaction"]
+      red["arivien-redactor<br/>L2 blurred pictures"]
       harness["arivien-harness<br/>L3 agent loop, XC-2 tools"]
       valid["arivien-semantic-validator<br/>SHACL, ontology"]
       opa["opa<br/>L0 permissions"]
@@ -67,6 +68,9 @@ flowchart TB
   pol --> opa & valid
   guard & harness -->|"does it make sense?"| valid
   harness & rag -->|"is it allowed?"| opa
+  frigate -->|picture| red -->|blurred| harness & console
+  harness -.->|"next step?"| model["arivien-model<br/>way to a local model, optional"]
+  mqtt -.->|alerts| gw["arivien-gateway<br/>gate, mTLS, optional"] -.-> cloud([Cloud, later])
   store --> ix --> rag
   harness -->|"what happened before?"| rag
   norm & guard & harness --> store
@@ -80,15 +84,15 @@ flowchart TB
 Events and alerts go through `mosquitto`. Only questions with a direct answer (to
 `arivien-semantic-validator`, `opa` and `arivien-rag`) go over HTTP inside `arivien-core`.
 
-| ID | Layer | In v0.4 |
+| ID | Layer | Built as |
 |---|---|---|
 | L3 | Approval by a person | `arivien-console`, signed answers |
 | L0 | Scope and policy | `opa` with `policies/rego`, list in `policies/policy.json` |
 | L1 | Normalization and ontology | `arivien-normalizer` |
 | KP-1 | Semantic layer | `semantics/*.yaml`, glossary `glossary.ttl` (SKOS) |
 | KP-2 | Knowledge graph | Ontology (OWL), site graph (RDF), SQL views `kg_nodes`, `kg_edges` |
-| L2 | Guardrails | `arivien-guardrails` |
-| L3 | Agent and harness | `arivien-harness` with a mock planner |
+| L2 | Guardrails | `arivien-guardrails`, `arivien-redactor` |
+| L3 | Agent and harness | `arivien-harness` with fixed steps, or a local language model (`PLANNER=hermes`) |
 | XC-1 | Memory | Five tiers, see 3.7 |
 | XC-2 | Tooling | Risk classes, argument schemas, check before each tool |
 | XC-3 | Questions with sources | `arivien-rag`, `arivien-rag-indexer`, see [06-rag.md](06-rag.md) |
@@ -135,14 +139,14 @@ dock is in the site `main` (RDF), and a notification about a high-risk event nee
 | Topology | Profiles | State |
 |---|---|---|
 | Local, one site | `core`, `frigate`, `obs` | Works |
-| Local plus metadata in the cloud | also `cloud-gateway` | **Later.** The gate exists and is tested |
+| Local plus metadata in the cloud | also `cloud-gateway` | Gateway works, tested against a pretend cloud. **There is no cloud yet** |
 | Several sites | Each site as above, one cloud overview | **Later** |
 
 Each site works alone. Losing the internet does not stop alerts on site.
 
 ## 1.6 ADR table
 
-Numbers 1 to 15 are from version 0.2, the others from 0.4.
+Numbers 1 to 15 are from version 0.2, the others from 0.4 and later.
 
 | No. | Decision | Why | Price |
 |---|---|---|---|
@@ -169,16 +173,21 @@ Numbers 1 to 15 are from version 0.2, the others from 0.4.
 | 21 | One crate and one image for index, answers and evaluation | They must use the same words and vectors | - |
 | 22 | Caddy belongs to `core` | Without a login nobody may answer an alert | - |
 | 23 | A camera hangs in one zone but may see several | One picture often shows two areas, and that is correct | The plan asked for one zone per camera |
+| 24 | One alert of a kind for each camera and zone in 30 seconds | A camera often loses a person and finds "somebody new" a moment later | A second person in that time causes no second alert. `cooldown_s: 0` switches it off |
+| 25 | A policy names the main versions of the definitions it was written for | A zone with a new meaning must not keep old permissions | Somebody has to change a number after each main version |
+| 26 | JSON Schema files are written by hand and compared with real records in tests | They can be read without Rust, and cannot become wrong unnoticed | Two places to change |
+| 27 | A text about a picture can add a person, never remove one | The model is wrong too often to calm anybody | Some alerts wait for a person without need |
 
 ## 1.7 Network and trust boundaries
 
 | Network | Members | Internet |
 |---|---|---|
-| `arivien-edge` | `frigate`, `mosquitto`, `caddy` | Yes, Frigate must reach cameras |
-| `arivien-core` | `mosquitto`, five pipeline services, `arivien-semantic-validator`, `opa`, `arivien-rag`, test services | No |
+| `arivien-edge` | `frigate`, `mosquitto`, `caddy`, `arivien-model` | Yes, Frigate must reach cameras |
+| `arivien-pictures` | `frigate`, `arivien-redactor` | No |
+| `arivien-core` | `mosquitto`, five pipeline services, `arivien-redactor`, `arivien-gateway`, `arivien-model`, `arivien-semantic-validator`, `opa`, `arivien-rag`, test services | No |
 | `arivien-front` | `caddy`, `arivien-console` | No |
 | `arivien-obs` | all Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
-| `arivien-cloud-egress` | `arivien-notifier`, later `arivien-gateway`; `phone-stub` in tests | Yes |
+| `arivien-cloud-egress` | `arivien-notifier`, `arivien-gateway`; `phone-stub`, `site-stub` in tests | Yes |
 
 `arivien-store` has no network at all. Caddy is on `arivien-edge` because a published port
 needs a network that is not internal.
@@ -187,8 +196,9 @@ needs a network that is not internal.
 |---|---|
 | Camera to site | Own camera network, to be set up on site |
 | Raw to redacted | Guardrails remove `raw_payload`. Broker rights and volumes keep it away from the harness |
+| Picture to agent, screen and model | `arivien-redactor` gives out blurred pictures only |
 | Decision to action | Shapes, OPA and an approval by a person |
 | Question to data | OPA scope rule. `arivien-rag` sees the index, not the event store |
 | Site to people | Caddy with TLS and a login |
 | Site to phone service | `cloud_gate`: an allow-list. Zone and camera only with `PHONE_DETAILS=on` |
-| Site to cloud | The same gate. Later |
+| Site to cloud | The same gate, then mTLS. Off by default |

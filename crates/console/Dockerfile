@@ -18,7 +18,7 @@ RUN apt-get update \
  && install -d -o arivien -g arivien -m 0750 /data /raw /backup /index
 COPY --from=build /arivien-console /usr/local/bin/arivien-console
 USER arivien
-ARG VERSION=0.4.0
+ARG VERSION=0.5.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-console" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 # The process runs, and it heard from the broker within the last minute.

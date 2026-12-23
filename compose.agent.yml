@@ -1,0 +1,13 @@
+# A local language model chooses the steps (Hermes).
+# First start a model server, for example: python scripts/model.py --help
+#   docker compose -f docker-compose.yml -f compose.agent.yml --profile core --profile agent up -d
+services:
+  arivien-harness:
+    environment:
+      PLANNER: hermes
+      AGENT_URL: http://arivien-model:8080
+      # A model reads everything again at each step, and it needs time.
+      HARNESS_MAX_TOKENS: ${AGENT_MAX_TOKENS:-16000}
+      HARNESS_MAX_SECONDS: ${AGENT_MAX_SECONDS:-60}
+  # Descriptions of the blurred pictures are off: with MiniCPM-V 4.7 (1B) they said nothing
+  # useful, see TEST_RESULTS.md. To try a larger model: VISION_URL=http://arivien-model:8080

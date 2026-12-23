@@ -91,7 +91,13 @@ impl Phone {
             let body = json!({"chat_id": t.chat, "text": text.trim(), "disable_notification": !m.urgent, "link_preview_options": {"is_disabled": true}});
             attempt("Telegram", post(&format!("https://api.telegram.org/bot{}/sendMessage", t.token)), body);
         }
-        if sent { Ok(()) } else if errors.is_empty() { Err("no phone is connected".into()) } else { Err(errors.join(", ")) }
+        if sent {
+            Ok(())
+        } else if errors.is_empty() {
+            Err("no phone is connected".into())
+        } else {
+            Err(errors.join(", "))
+        }
     }
 }
 

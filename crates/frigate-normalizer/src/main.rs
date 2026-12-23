@@ -20,7 +20,16 @@ fn main() {
     }
     let store = Store::open(env("DB_PATH", "/data/arivien.db")).expect("event store");
     let raw = Store::open_raw(env("RAW_DB_PATH", "/raw/raw.db")).expect("raw store");
+    if std::env::args().nth(1).as_deref() == Some("--quarantine") {
+        for (at, error, message) in raw.quarantined(20).expect("raw store") {
+            println!("{at:.0} {error}: {}", message.chars().take(300).collect::<String>());
+        }
+        return;
+    }
     telemetry::log(SERVICE, "info", "starting", json!({"semantics": semantics.version()}));
+    for metric in ["events_received_total", "events_normalized_total", "events_quarantined_total"] {
+        telemetry::count(metric, 0.0);
+    }
     telemetry::serve_metrics();
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
     let (keep, keep_raw) = (env_num("RETAIN_DAYS", 0.0), env_num("RAW_RETAIN_DAYS", 30.0));
@@ -44,18 +53,22 @@ fn main() {
             telemetry::log(SERVICE, "error", "not stored", json!({"event": e.key(), "error": error.to_string()}));
         }
         telemetry::add("arivien_events_total", "result", &tag(&e.status), 1.0);
+        telemetry::count("events_normalized_total", 1.0);
         telemetry::span(SERVICE, "normalize", &e.trace_id, started, &[("event_id", e.event_id.clone()), ("event_type", e.event_type.name())]);
         telemetry::log(SERVICE, "info", "event", json!({"event": e.key(), "status": e.status, "duration_s": e.duration_s, "trace_id": e.trace_id}));
     };
 
     loop {
         if let Some(message) = bus.next(Duration::from_secs(1)) {
+            telemetry::count("events_received_total", 1.0);
             let parsed = serde_json::from_slice(&message.payload).map_err(|e| e.to_string());
             match parsed.and_then(|m| normalizer.message(&m, now())) {
                 Ok(events) => events.iter().for_each(&publish),
                 Err(error) => {
                     telemetry::add("arivien_events_total", "result", "malformed", 1.0);
-                    telemetry::log(SERVICE, "error", "malformed message", json!({ "error": error }));
+                    telemetry::count("events_quarantined_total", 1.0);
+                    let kept = raw.quarantine(&error, &message.payload).is_ok();
+                    telemetry::log(SERVICE, "error", "malformed message", json!({"error": error, "kept": kept}));
                 }
             }
             bus.done(&message);

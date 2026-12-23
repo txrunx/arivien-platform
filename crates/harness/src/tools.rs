@@ -4,6 +4,9 @@
 use serde_json::{json, Value};
 
 pub const LONGEST_RESULT: usize = 4000;
+/// A longer text in an alert looks like a picture to the cloud gate, and then the phone
+/// message has no content.
+pub const LONGEST_TEXT: usize = 240;
 
 enum Arg {
     Text(usize),
@@ -15,8 +18,10 @@ fn schema(tool: &str) -> Option<&'static [(&'static str, Arg)]> {
     Some(match tool {
         "zone_history" => &[("hours", Arg::Number(1.0, 720.0))],
         "search_events" | "ask_site_docs" => &[("question", Arg::Text(300))],
+        "related_events" => &[("minutes", Arg::Number(1.0, 60.0))],
+        "annotate_event" => &[("text", Arg::Text(200))],
         "search_history_summary" => &[("days", Arg::Number(1.0, 31.0))],
-        "send_notification" | "request_human_review" => &[],
+        "send_notification" | "request_human_review" | "redacted_snapshot" | "create_ticket" => &[],
         _ => return None,
     })
 }
@@ -39,10 +44,28 @@ pub fn check(tool: &str, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The first `most` bytes, never half a letter.
+pub fn short(text: &str, most: usize) -> String {
+    let end = (0..=most.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    text[..end].into()
+}
+
 /// A long answer would fill the context of the agent.
-pub fn limit(result: Value) -> Value {
-    let text = result.to_string();
-    if text.len() <= LONGEST_RESULT { result } else { json!({"cut": true, "text": text.chars().take(LONGEST_RESULT).collect::<String>()}) }
+pub fn limit(mut result: Value) -> Value {
+    fn cut(v: &mut Value) {
+        match v {
+            Value::String(s) if s.len() > LONGEST_TEXT => *s = short(s, LONGEST_TEXT),
+            Value::Array(a) => a.iter_mut().for_each(cut),
+            Value::Object(m) => m.values_mut().for_each(cut),
+            _ => {}
+        }
+    }
+    cut(&mut result);
+    if result.to_string().len() <= LONGEST_RESULT {
+        result
+    } else {
+        json!({"cut": true, "text": short(&result.to_string(), LONGEST_TEXT)})
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +88,8 @@ mod tests {
 
     #[test]
     fn a_long_answer_is_cut() {
-        assert!(limit(json!("x".repeat(9000))).to_string().len() < LONGEST_RESULT + 100);
+        assert!(limit(json!("x".repeat(9000))).to_string().len() < 300);
+        assert!(limit(json!(vec!["x"; 9000])).to_string().len() < 600);
+        assert_eq!(short("aé", 2), "a");
     }
 }

@@ -6,6 +6,11 @@ dev="docker compose --profile core --profile dev run --rm -T --no-deps"
 id="$(date +%s).smoke-$$"
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
+# Two alerts of a kind at one place within cooldown_s become one, so wait after an earlier test.
+last=$(docker compose exec -T arivien-store sqlite3 /data/arivien.db \
+  "SELECT CAST(COALESCE(MAX(started_at),0) AS INT) FROM events JOIN decisions USING(event_key) WHERE decision='pass' AND zone='after_hours' AND camera='dock'")
+pause=$((last + 31 - $(date +%s)))
+if [ "$pause" -gt 0 ] && [ "$pause" -lt 60 ]; then sleep "$pause"; fi
 $dev mosquitto-sub -t arivien/alerts/pending -C 1 -W 25 > "$out" 2>/dev/null &
 listener=$!
 sleep 3

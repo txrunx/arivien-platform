@@ -9,7 +9,7 @@ RUST  := rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e16
 CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v arivien-cargo:/usr/local/cargo/registry -v arivien-target:/target -e CARGO_TARGET_DIR=/target -w /src $(RUST) cargo)
 export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
-.PHONY: phone phone-test user audit secrets up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace rag-index rag-eval rag-eval-report lint dependency-audit ci
+.PHONY: phone phone-test user audit secrets fmt up-core up-full down logs health smoke acceptance test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace quarantine rag-index rag-eval rag-eval-report lint dependency-audit ci
 
 secrets:
 	sh scripts/init-secrets.sh
@@ -58,6 +58,9 @@ policy-check:
 	docker run --rm --network none -v "$(CURDIR)/policies":/policies:ro $(OPA) test /policies -v
 semantics-validate:
 	$(CORE) run --rm -T --no-deps arivien-normalizer /usr/local/bin/arivien-normalizer --check-semantics
+# The last camera messages that nobody could read, with the reason
+quarantine:
+	$(CORE) exec -T arivien-normalizer /usr/local/bin/arivien-normalizer --quarantine
 # Ontology, site graph and shapes load, agree with zones.yaml, and judge 25 cases right
 shacl-check:
 	$(CORE) run --rm -T --no-deps -v "$(CURDIR)/tests":/tests:ro arivien-semantic-validator /usr/local/bin/arivien-semantic-validator --check /tests/golden-set/semantics.jsonl
@@ -76,7 +79,10 @@ rag-eval:
 # The same, and the numbers go to Prometheus
 rag-eval-report:
 	sh scripts/rag-eval.sh --publish
+fmt:
+	$(CARGO) fmt --all
 lint:
+	$(CARGO) fmt --all --check
 	$(CARGO) clippy --release --locked --all-targets -- -D warnings
 # Known security problems in libraries. Needs: cargo install cargo-audit
 dependency-audit:

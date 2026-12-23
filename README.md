@@ -10,13 +10,14 @@ let a tightly limited agent prepare alerts. A person decides what matters.
 Frigate ─▶ normalizer ─▶ guardrails ─▶ harness ─▶ approval screen   a person decides
            meaning       pass,         budgets,   phone message     ntfy or Telegram
                          suppress,     tool
-                         hold          policy
+                         hold,         policy
+                         abstain
 ```
 
 Then ask: "What happened last night?" The answer names its sources, or says that it does not know.
 
-This is a new start, separate from the project `arivien-vision`. Version 0.4 is a working
-slice, **not a product for customers yet**: it was tested with a pretend camera only.
+This is a new start, separate from the project `arivien-vision`. Version 0.5 is a working
+slice, **not a product for customers yet**: it was tested with a pretend camera and one webcam.
 
 ## Start
 
@@ -36,7 +37,7 @@ More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TE
 
 ## What is real and what is a stand-in
 
-| Part | v0.4 | More |
+| Part | v0.5 | More |
 |---|---|---|
 | Frigate messages, tracking, opening hours, rules, store, broker rights | Real | [3.4](docs/03-system-design.md#34-normalizer-behavior) |
 | Formal checks: glossary, ontology, site graph, shapes | Real, our own engine for a part of the standards | [3.16](docs/03-system-design.md#316-semantic-validation-pipeline) |
@@ -44,14 +45,14 @@ More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TE
 | Questions with sources | Real, with stored sentences and simple vectors, no language model | [06-rag.md](docs/06-rag.md) |
 | Approval screen with signed answers, phone alerts, reminders | Real | [3.6](docs/03-system-design.md#36-harness-design) |
 | Metrics, traces, dashboard, backup | Real | [3.11](docs/03-system-design.md#311-observability--metrics-list) |
-| Hermes agent | **Stand-in:** `MockPlanner`, a fixed script | trait `Planner` |
-| MiniCPM-V scene description | **Not there.** No AI model runs in this repository | [ledger](docs/00-coverage.md) |
-| Pictures in alerts | **Not there**, because they are not blurred yet | [ledger](docs/00-coverage.md) |
-| Cloud | **Not there.** Only the gate and a design | [05](docs/05-cloud-setup.md) |
+| Pictures in alerts | Real, blurred until somebody asks for the clear one. Measured with 42 public photos, not on a site | [3.23](docs/03-system-design.md#323-pictures) |
+| Tickets after an approval | Real, inside Arivien. No other ticket system is connected | [3.6](docs/03-system-design.md#36-harness-design) |
+| Agent | **By default a stand-in:** `MockPlanner`, a fixed script. A local language model can take its place. It ran live with a small one, not with a Hermes model | [4.14](docs/04-local-setup.md#414-a-local-language-model) |
+| Description of a scene (MiniCPM-V) | **Off.** Connected and tried: the small model saw nothing useful in blurred pictures | [4.14](docs/04-local-setup.md#414-a-local-language-model) |
+| Cloud | The gateway is real and was tested against a pretend cloud. **There is no cloud** | [05](docs/05-cloud-setup.md) |
 
-Of 84 planned capabilities 63 are built, 7 partly, 5 are prepared and 9 are
-missing: [the list](docs/00-coverage.md). The profiles `agent`, `knowledge` and `cloud-gateway` are reserved names
-without services.
+Of 117 capabilities 81 are built, 16 partly, 1 is prepared and 19 are left out for
+now, each with its reason: [the list](docs/00-coverage.md).
 
 ## Documents
 
@@ -62,6 +63,8 @@ without services.
 4. [Local setup](docs/04-local-setup.md)
 5. [Cloud setup](docs/05-cloud-setup.md)
 6. [Questions with sources (RAG)](docs/06-rag.md)
+
+The data contracts are JSON Schema files in [schemas/](schemas).
 
 Also: [security](SECURITY.md), [contributing](CONTRIBUTING.md), [licence](LICENSE).
 

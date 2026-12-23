@@ -1,14 +1,15 @@
 //! arivien-guardrails: arivien/events/normalized in, arivien/events/guarded out.
 //! While this service is down the broker keeps its messages: nothing passes by.
 
-use event_store::semantics::Semantics;
 use event_store::gates::{event_ld, Gates, ShaclReport};
+use event_store::semantics::Semantics;
 use event_store::{bus::Bus, env, now, tag, telemetry, NormalizedEvent, Store, TOPIC_GUARDED, TOPIC_NORMALIZED};
-use guardrail_engine::{apply_shapes, guard, hold_unstored};
+use guardrail_engine::{apply_cooldown, apply_shapes, guard, hold_unstored};
 use serde_json::{json, Value};
 use std::time::Duration;
 
 const SERVICE: &str = "arivien-guardrails";
+const OUTCOMES: [&str; 4] = ["guardrail_passed_total", "guardrail_suppressed_total", "guardrail_held_total", "guardrail_abstain_total"];
 
 /// Three tries: a validator that restarts must not cost an alarm. Then the event is held.
 fn validate(gates: &Gates, data: &Value) -> Result<ShaclReport, String> {
@@ -28,6 +29,9 @@ fn main() {
     let gates = Gates::from_env();
     let dir = env("SEMANTICS_DIR", "/semantics");
     telemetry::log(SERVICE, "info", "starting", json!({}));
+    for outcome in OUTCOMES {
+        telemetry::count(outcome, 0.0);
+    }
     telemetry::serve_metrics();
     let bus = Bus::connect(SERVICE, &[TOPIC_NORMALIZED]);
     loop {
@@ -43,6 +47,10 @@ fn main() {
                 // instead of being judged with old rules.
                 let semantics = Semantics::load(&dir);
                 let mut g = guard(&event, semantics.as_ref().map_err(String::as_str));
+                // A question that fails changes nothing: then there is one alert too many, not one too few.
+                let pause = semantics.as_ref().map_or(0.0, Semantics::cooldown);
+                let other = if pause > 0.0 { store.alerted_nearby(&event, pause).unwrap_or_default() } else { None };
+                apply_cooldown(&mut g, other.as_deref());
                 let concept = semantics.as_ref().ok().and_then(|s| s.glossary.resolve(&event.label));
                 let data = event_ld(&g.event, concept);
                 let report = validate(&gates, &data);
@@ -59,8 +67,14 @@ fn main() {
                     continue; // not confirmed, so the broker sends it again
                 }
                 telemetry::add("arivien_decisions_total", "decision", &decision, 1.0);
+                telemetry::count(OUTCOMES[g.decision.decision as usize], 1.0);
                 telemetry::span(SERVICE, "guard", &event.trace_id, started, &[("event_id", event.event_id.clone()), ("decision", decision)]);
-                telemetry::log(SERVICE, "info", "decision", json!({"event": event.key(), "decision": g.decision.decision, "reason": g.decision.reason, "trace_id": event.trace_id}));
+                telemetry::log(
+                    SERVICE,
+                    "info",
+                    "decision",
+                    json!({"event": event.key(), "decision": g.decision.decision, "reason": g.decision.reason, "trace_id": event.trace_id}),
+                );
             }
         }
         bus.done(&message);

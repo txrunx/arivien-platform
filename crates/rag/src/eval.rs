@@ -45,11 +45,18 @@ pub struct Numbers {
 
 impl Numbers {
     pub fn good(&self) -> bool {
-        self.recall >= LEAST_RECALL && self.precision >= LEAST_PRECISION && self.citations == 1.0 && self.faithfulness == 1.0 && self.abstention >= LEAST_ABSTENTION
+        self.recall >= LEAST_RECALL
+            && self.precision >= LEAST_PRECISION
+            && self.citations == 1.0
+            && self.faithfulness == 1.0
+            && self.abstention >= LEAST_ABSTENTION
     }
 
     pub fn row(&self) -> String {
-        format!("{:>8.2} {:>9.2} {:>5.2} {:>9.2} {:>8.2} {:>10.2} {:>6.2}", self.recall, self.precision, self.mrr, self.citations, self.faithfulness, self.abstention, self.routes)
+        format!(
+            "{:>8.2} {:>9.2} {:>5.2} {:>9.2} {:>8.2} {:>10.2} {:>6.2}",
+            self.recall, self.precision, self.mrr, self.citations, self.faithfulness, self.abstention, self.routes
+        )
     }
 }
 
@@ -87,15 +94,33 @@ impl Site {
         for row in rows::<Value>(&root.join("tests/rag-golden/corpus.jsonl"))? {
             let text = |n: &str| row[n].as_str().unwrap_or_default().to_string();
             let e = NormalizedEvent {
-                event_id: text("id"), trace_id: text("id"), event_type: serde_json::from_value(row["event_type"].clone()).map_err(|e| e.to_string())?,
-                status: EventStatus::Emitted, lifecycle: Lifecycle::End, camera: text("camera"), zone: row["zone"].as_str().map(String::from), label: text("label"),
-                score: Some(0.9), started_at: at(&text("start"))?, duration_s: row["duration_s"].as_f64().unwrap_or_default(), semantics_version: String::new(),
-                redacted_snapshot_ref: None, raw_payload: Some(json!({"after": {"sub_label": "Asha", "plate": "KA01"}})),
+                event_id: text("id"),
+                trace_id: text("id"),
+                event_type: serde_json::from_value(row["event_type"].clone()).map_err(|e| e.to_string())?,
+                status: EventStatus::Emitted,
+                lifecycle: Lifecycle::End,
+                camera: text("camera"),
+                zone: row["zone"].as_str().map(String::from),
+                label: text("label"),
+                score: Some(0.9),
+                started_at: at(&text("start"))?,
+                duration_s: row["duration_s"].as_f64().unwrap_or_default(),
+                semantics_version: String::new(),
+                redacted_snapshot_ref: None,
+                raw_payload: Some(json!({"after": {"sub_label": "Asha", "plate": "KA01"}})),
             };
             let passed = !row["alert"].is_null();
             let d = GuardrailDecision {
-                event_id: e.event_id.clone(), event_type: e.event_type, trace_id: e.trace_id.clone(), decision: if passed { GuardrailOutcome::Pass } else { GuardrailOutcome::Suppress },
-                reason: String::new(), rules: vec![], semantics_version: String::new(), shacl_report_id: None, decided_at: e.started_at,
+                event_id: e.event_id.clone(),
+                event_type: e.event_type,
+                trace_id: e.trace_id.clone(),
+                decision: if passed { GuardrailOutcome::Pass } else { GuardrailOutcome::Suppress },
+                reason: String::new(),
+                rules: vec![],
+                pii_actions: vec![],
+                semantics_version: String::new(),
+                shacl_report_id: None,
+                decided_at: e.started_at,
             };
             let save = || {
                 store.save_event(&e)?;
@@ -118,8 +143,12 @@ impl Site {
     pub fn index(&self, file: &Path, config: &Config) -> Result<Index, String> {
         let index = Index::open(file).map_err(|e| e.to_string())?;
         let indexer = Indexer {
-            index: &index, semantics: &self.semantics, graph: self.validator.graph(), embedder: &HashEmbedder,
-            multi_representation: config.flags.multi_representation, summaries: config.flags.summaries,
+            index: &index,
+            semantics: &self.semantics,
+            graph: self.validator.graph(),
+            embedder: &HashEmbedder,
+            multi_representation: config.flags.multi_representation,
+            summaries: config.flags.summaries,
         };
         let store = Connection::open(&self.store).map_err(|e| e.to_string())?;
         indexer.events(&store, None).map_err(|e| e.to_string())?;
@@ -136,7 +165,7 @@ impl Site {
         let everything = index.list(&Filter { site: self.semantics.site().into(), ..Default::default() }).map_err(|e| e.to_string())?;
         let mut answers = vec![];
         for case in rows::<Case>(&self.root.join("tests/rag-golden/queries.jsonl"))? {
-            let a = engine.ask(&RagQuery { text: case.query.clone(), filters: case.filters.clone(), budget: None }, self.now, &scope)?;
+            let a = engine.ask(&RagQuery { text: case.query.clone(), filters: case.filters.clone(), budget: None, trace_id: None }, self.now, &scope)?;
             answers.push((case, a));
         }
         let share = |part: f64, all: usize| if all == 0 { 1.0 } else { part / all as f64 };
@@ -144,14 +173,24 @@ impl Site {
         let answered: Vec<_> = answers.iter().filter(|(_, a)| !a.abstained).collect();
         let hits = |c: &Case, a: &RagAnswer| a.citations.iter().filter(|x| c.expected.contains(&x.ref_id)).count() as f64;
         // Every reference exists, says what is stored, and stands in the answer.
-        let honest = |a: &RagAnswer| !a.citations.is_empty() && a.citations.iter().all(|c| everything.iter().any(|k| k.ref_id == c.ref_id && k.text == c.snippet) && a.answer.contains(&format!("[{}]", c.ref_id)));
+        let honest = |a: &RagAnswer| {
+            !a.citations.is_empty()
+                && a.citations
+                    .iter()
+                    .all(|c| everything.iter().any(|k| k.ref_id == c.ref_id && k.text == c.snippet) && a.answer.contains(&format!("[{}]", c.ref_id)))
+        };
         // Every line is a stored text. The line with the number of events is ours.
         let ours = |l: &str| l.ends_with(':') && l.split(' ').next().is_some_and(|n| n.parse::<usize>().is_ok());
-        let faithful = |a: &RagAnswer| a.answer.lines().filter(|l| !ours(l)).all(|l| a.citations.iter().any(|c| l.trim_start_matches("- ") == format!("{} [{}]", c.snippet, c.ref_id)));
+        let faithful = |a: &RagAnswer| {
+            a.answer.lines().filter(|l| !ours(l)).all(|l| a.citations.iter().any(|c| l.trim_start_matches("- ") == format!("{} [{}]", c.snippet, c.ref_id)))
+        };
         let numbers = Numbers {
             recall: share(with.iter().map(|(c, a)| hits(c, a) / c.expected.len().min(5) as f64).sum(), with.len()),
             precision: share(answered.iter().map(|(c, a)| hits(c, a) / a.citations.len() as f64).sum(), answered.len()),
-            mrr: share(with.iter().map(|(c, a)| a.citations.iter().position(|x| c.expected.contains(&x.ref_id)).map_or(0.0, |p| 1.0 / (p + 1) as f64)).sum(), with.len()),
+            mrr: share(
+                with.iter().map(|(c, a)| a.citations.iter().position(|x| c.expected.contains(&x.ref_id)).map_or(0.0, |p| 1.0 / (p + 1) as f64)).sum(),
+                with.len(),
+            ),
             citations: share(answered.iter().filter(|(_, a)| honest(a)).count() as f64, answered.len()),
             faithfulness: share(answered.iter().filter(|(_, a)| faithful(a)).count() as f64, answered.len()),
             abstention: share(answers.iter().filter(|(c, a)| c.abstain == a.abstained).count() as f64, answers.len()),

@@ -4,7 +4,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 
-arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.0.0" .
+arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.1.0" .
 
 # ---- what a camera sees. The words include Frigate's own labels ----
 arv:Person a skos:Concept ; skos:prefLabel "person"@en ;
@@ -17,6 +17,7 @@ arv:Bicycle a skos:Concept ; skos:prefLabel "bicycle"@en ; skos:altLabel "bike"@
 arv:Animal a skos:Concept ; skos:prefLabel "animal"@en ; skos:altLabel "animals"@en .
 arv:Dog a skos:Concept ; skos:prefLabel "dog"@en ; skos:altLabel "dogs"@en ; skos:broader arv:Animal .
 arv:Cat a skos:Concept ; skos:prefLabel "cat"@en ; skos:altLabel "cats"@en ; skos:broader arv:Animal .
+arv:Bird a skos:Concept ; skos:prefLabel "bird"@en ; skos:altLabel "birds"@en ; skos:broader arv:Animal .
 
 # ---- what happened ----
 arv:UnauthorizedPresence a skos:Concept ; skos:prefLabel "unauthorized presence"@en ;

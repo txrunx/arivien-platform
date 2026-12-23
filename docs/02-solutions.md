@@ -19,12 +19,12 @@ long, and why you got it. A person decides everything that matters. Video stays 
 
 You can also ask: "What happened last night?" The answer names its sources.
 
-Version 0.4 covers the way from camera message to a person's answer. It is **not ready for
+Version 0.5 covers the way from camera message to a person's answer. It is **not ready for
 customers yet**: see 2.4.
 
 ## 2.2 Capability matrix with autonomy levels
 
-| Capability | Autonomy | v0.4 |
+| Capability | Autonomy | v0.5 |
 |---|---|---|
 | Ignore animals, short visits and weak detections | Automate | Works |
 | Alert for people in restricted zones | Augment: a person decides | Works |
@@ -34,12 +34,14 @@ customers yet**: see 2.4.
 | How often did this happen before | Automate | Works |
 | Tell a person on the phone, remind when nobody answers | Automate | Works |
 | Answer an alert: real or false alarm | Human-Only | Works |
-| Describe the scene in words | Augment | **Later**, MiniCPM-V |
+| See a blurred picture of the event | Automate | Works |
+| Describe the scene in words | Augment | **Tried, off:** the small model saw nothing useful in blurred pictures |
 | Answer questions about events and site rules, with sources | Automate | Works, with stored sentences |
 | Know the opening hours of a zone | Automate | Works |
 | Explain why an alert came | Automate | Works, "How this was decided" |
-| Connect events, write in own words | Augment | **Later**, Hermes |
-| Create a ticket | Augment: after approval | **Later** |
+| Show what other cameras saw at the same time | Automate | Works, by time only |
+| Choose the steps, write a short summary | Augment | Works with a small local model, off by default |
+| Create a ticket | Augment: after approval | Works, inside Arivien |
 | Open doors, delete video, accuse a person | Human-Only | Denied |
 
 ## 2.3 Per-vertical use cases
@@ -81,8 +83,8 @@ visits and other ignored events cannot be asked for. How it works and how good i
 - No cloud video.
 - No promise of accuracy before a test on site.
 
-Missing before a customer can use it: a test with real cameras, and redacted pictures in the
-alert. The whole list: [00-coverage.md](00-coverage.md).
+Missing before a customer can use it: a test with real cameras on a site, also of the blurred
+pictures. The whole list: [00-coverage.md](00-coverage.md).
 
 ## 2.5 Operating model for SMB
 

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MemoryRecord",
+  "description": "One thing that can be found again by a question. Rust: rag::index::Chunk. Table: chunks.",
+  "type": "object",
+  "required": [
+    "kind",
+    "ref_id",
+    "site",
+    "camera",
+    "zone",
+    "label",
+    "event_type",
+    "starts",
+    "ends",
+    "text",
+    "synonyms"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "event",
+        "summary",
+        "document",
+        "clip"
+      ]
+    },
+    "ref_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "site": {
+      "type": "string",
+      "minLength": 1
+    },
+    "camera": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "zone": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "event_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "starts": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "ends": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "synonyms": {
+      "type": "string"
+    }
+  }
+}

@@ -2,7 +2,7 @@
 //! believes Caddy, because both know the proxy key. So a broken service or the agent
 //! inside the same network cannot approve its own alerts.
 
-use event_store::{now, title, AlertList, Store};
+use event_store::{now, title, AlertList, NormalizedEvent, Store};
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -40,7 +40,19 @@ fn error(status: u16, text: &str) -> Reply {
 /// Sends a question to arivien-rag and returns its answer.
 pub type Ask<'a> = dyn Fn(&str) -> Result<Value, String> + 'a;
 
-pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, ask: &Ask) -> Reply {
+/// May this tool run for this event, now that a person approved it? Shapes and OPA answer.
+pub type Allowed<'a> = dyn Fn(&NormalizedEvent, &str) -> Result<(), String> + 'a;
+
+const TICKET: &str = "create_ticket";
+/// An old yes must not start something today.
+const APPROVAL_LASTS_S: f64 = 86_400.0;
+
+pub struct Neighbours<'a> {
+    pub ask: &'a Ask<'a>,
+    pub allowed: &'a Allowed<'a>,
+}
+
+pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, near: &Neighbours) -> Reply {
     // Comparing signatures takes the same time however much of the key is right.
     let through_caddy = verify(&keys.proxy, "proxy", &sign(r.proxy_key, "proxy"));
     if !through_caddy || r.person.is_empty() {
@@ -52,8 +64,9 @@ pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, ask: &Ask)
         ("GET", "/api/waiting") => done(list(store, AlertList::Waiting, r.person, phone)),
         ("GET", "/api/decided") => done(list(store, AlertList::Decided, r.person, phone)),
         ("GET", "/api/information") => done(list(store, AlertList::Information, r.person, phone)),
-        ("POST", "/api/decide") if r.from_page => done(decide(r, store, keys)),
-        ("POST", "/api/ask") if r.from_page => question(r, ask),
+        ("POST", "/api/decide") if r.from_page => done(decide(r, store, keys, near.allowed)),
+        ("POST", "/api/ask") if r.from_page => question(r, near.ask),
+        ("POST", "/api/ticket") if r.from_page => done(ticket(r, store, keys, near.allowed)),
         ("POST", "/api/trace") if r.from_page => done(trace(r, store)),
         ("POST", _) => error(403, "Use the page."),
         _ => error(404, "Not found."),
@@ -80,14 +93,17 @@ fn list(store: &Store, which: AlertList, person: &str, phone: &Value) -> Result<
     let rows = store.alerts(which, 100).map_err(|e| e.to_string())?;
     let alerts: Vec<_> = rows
         .into_iter()
-        .map(|(alert, answer)| json!({"title": title(alert["event_type"].as_str().unwrap_or_default()), "alert": alert, "answer": answer}))
+        .map(|(alert, answer)| {
+            let ticket = store.ticket(alert["alert_id"].as_str().unwrap_or_default()).ok().flatten();
+            json!({"title": title(alert["event_type"].as_str().unwrap_or_default()), "alert": alert, "answer": answer, "ticket": ticket})
+        })
         .collect();
     let (held, held_reason) = store.held_since(now() - 86400.0).map_err(|e| e.to_string())?;
     let waiting = store.waiting_count().map_err(|e| e.to_string())?;
     Ok(Reply::Json(200, json!({"alerts": alerts, "waiting": waiting, "person": person, "phone": phone, "held": held, "held_reason": held_reason})))
 }
 
-fn decide(r: &Request, store: &Store, keys: &Keys) -> Result<Reply, String> {
+fn decide(r: &Request, store: &Store, keys: &Keys, allowed: &Allowed) -> Result<Reply, String> {
     let Ok(body) = serde_json::from_str::<Value>(r.body) else { return Ok(error(400, "Not readable.")) };
     let (key, verdict) = (body["alert_id"].as_str().unwrap_or_default(), body["verdict"].as_str().unwrap_or_default());
     let note = body["note"].as_str().unwrap_or_default().trim();
@@ -102,10 +118,69 @@ fn decide(r: &Request, store: &Store, keys: &Keys) -> Result<Reply, String> {
     let payload = json!({
         "alert_id": key, "trace_id": alert["trace_id"], "verdict": verdict, "person": r.person, "note": note, "decided_at": decided_at,
         "actions": alert["actions_awaiting_approval"], "policy_version": alert["policy_version"],
+        "expires_at": decided_at + APPROVAL_LASTS_S,
+        // The person disagrees with the system. Such answers show which rule needs work.
+        "intervention": if verdict == "rejected" { json!({"overruled": alert["event_type"], "raised_because": alert["escalation_reasons"]}) } else { Value::Null },
     });
     let text = payload.to_string();
     let first = store.save_approval(key, r.person, verdict, decided_at, &text, &sign(&keys.approval, &text)).map_err(|e| e.to_string())?;
-    Ok(if first { Reply::Json(200, payload) } else { error(409, "Somebody has answered already.") })
+    if !first {
+        return Ok(error(409, "Somebody has answered already."));
+    }
+    let mut reply = payload;
+    if verdict == "approved" && has(&alert["actions_awaiting_approval"], TICKET) {
+        // The answer counts in any case. A ticket that fails now can be opened again later.
+        match open_ticket(store, keys, allowed, key) {
+            Ok(id) => reply["ticket"] = json!(id),
+            Err(why) => reply["ticket_error"] = json!(why),
+        }
+    }
+    Ok(Reply::Json(200, reply))
+}
+
+fn has(list: &Value, what: &str) -> bool {
+    list.as_array().is_some_and(|l| l.iter().any(|x| x == what))
+}
+
+/// Runs only on an answer that is signed, says yes, and was asked about a ticket.
+fn open_ticket(store: &Store, keys: &Keys, allowed: &Allowed, key: &str) -> Result<i64, String> {
+    let all = store.approvals().map_err(|e| e.to_string())?;
+    let answer = all.iter().find(|a| a[0] == key).filter(|a| signed(a, keys)).ok_or("there is no valid answer")?;
+    let said: Value = serde_json::from_str(&answer[3]).unwrap_or_default();
+    if said["verdict"] != "approved" || !has(&said["actions"], TICKET) {
+        return Err("nobody approved a ticket for this alert".into());
+    }
+    let until = said["expires_at"].as_f64().unwrap_or_else(|| said["decided_at"].as_f64().unwrap_or_default() + APPROVAL_LASTS_S);
+    if now() > until {
+        return Err("the approval is older than a day".into());
+    }
+    let event = store.event(key).map_err(|e| e.to_string())?.ok_or("the event is not stored")?;
+    let result = allowed(&event, TICKET).and_then(|()| {
+        let what = format!("{}: {}", title(&event.event_type.name()), event.zone.as_deref().unwrap_or(&event.camera).replace('_', " "));
+        store.open_ticket(key, &answer[1], &what).map_err(|e| e.to_string())
+    });
+    let detail = json!({"tool": TICKET, "args": {}, "result": match &result { Ok(id) => json!({"Ok": {"ticket": id}}), Err(why) => json!({"Err": why}) }});
+    store.add_tool_call(key, TICKET, if result.is_ok() { "ran" } else { "rejected" }, &detail).map_err(|e| e.to_string())?;
+    result
+}
+
+/// {"alert_id", "do": "open" | "close"}
+fn ticket(r: &Request, store: &Store, keys: &Keys, allowed: &Allowed) -> Result<Reply, String> {
+    let body: Value = serde_json::from_str(r.body).unwrap_or_default();
+    let key = body["alert_id"].as_str().unwrap_or_default();
+    let there = store.ticket(key).map_err(|e| e.to_string())?;
+    match (body["do"].as_str(), there) {
+        (Some("open"), Some(t)) => Ok(Reply::Json(200, t)),
+        (Some("open"), None) => match open_ticket(store, keys, allowed, key) {
+            Ok(_) => Ok(Reply::Json(200, json!(store.ticket(key).map_err(|e| e.to_string())?))),
+            Err(why) => Ok(error(409, &why)),
+        },
+        (Some("close"), Some(t)) => {
+            store.close_ticket(t["id"].as_i64().unwrap_or_default(), r.person).map_err(|e| e.to_string())?;
+            Ok(Reply::Json(200, json!(store.ticket(key).map_err(|e| e.to_string())?)))
+        }
+        _ => Ok(error(404, "There is no such ticket.")),
+    }
 }
 
 fn mac(key: &str, text: &str) -> Hmac<Sha256> {
@@ -123,14 +198,15 @@ fn verify(key: &str, text: &str, signature: &str) -> bool {
     bytes.is_some_and(|b| mac(key, text).verify_slice(&b).is_ok())
 }
 
+fn signed([key, person, verdict, payload, signature]: &[String; 5], keys: &Keys) -> bool {
+    let p: Value = serde_json::from_str(payload).unwrap_or_default();
+    p["alert_id"] == **key && p["person"] == **person && p["verdict"] == **verdict && verify(&keys.approval, payload, signature)
+}
+
 /// Answers that were changed in the database after they were given.
 pub fn audit(store: &Store, keys: &Keys) -> Result<(usize, Vec<String>), String> {
     let all = store.approvals().map_err(|e| e.to_string())?;
-    let bad = all.iter().filter(|[key, person, verdict, payload, signature]| {
-        let p: Value = serde_json::from_str(payload).unwrap_or_default();
-        let same = p["alert_id"] == **key && p["person"] == **person && p["verdict"] == **verdict;
-        !same || !verify(&keys.approval, payload, signature)
-    });
+    let bad = all.iter().filter(|a| !signed(a, keys));
     Ok((all.len(), bad.map(|a| a[0].clone()).collect()))
 }
 
@@ -150,11 +226,24 @@ mod tests {
         let store = Store::open(dir.path().join("a.db")).unwrap();
         for (id, topic) in [("1", TOPIC_PENDING), ("2", TOPIC_NOTIFY)] {
             let e = NormalizedEvent {
-                event_id: id.into(), trace_id: format!("t{id}"), event_type: EventType::UnauthorizedPresence, status: EventStatus::Emitted,
-                lifecycle: Lifecycle::End, camera: "dock".into(), zone: None, label: "person".into(), score: None, started_at: 0.0,
-                duration_s: 6.0, semantics_version: String::new(), redacted_snapshot_ref: None, raw_payload: None,
+                event_id: id.into(),
+                trace_id: format!("t{id}"),
+                event_type: EventType::UnauthorizedPresence,
+                status: EventStatus::Emitted,
+                lifecycle: Lifecycle::End,
+                camera: "dock".into(),
+                zone: None,
+                label: "person".into(),
+                score: None,
+                started_at: 0.0,
+                duration_s: 6.0,
+                semantics_version: String::new(),
+                redacted_snapshot_ref: None,
+                raw_payload: None,
             };
-            let alert = json!({"alert_id": e.key(), "trace_id": e.trace_id, "event_type": "unauthorized_presence", "actions_awaiting_approval": []});
+            let alert =
+                json!({"alert_id": e.key(), "trace_id": e.trace_id, "event_type": "unauthorized_presence", "actions_awaiting_approval": ["create_ticket"]});
+            store.save_event(&e).unwrap();
             store.save_alert(&e, topic, &alert).unwrap();
         }
         Site { store, keys: Keys { proxy: "p".into(), approval: "a".into() }, _dir: dir }
@@ -164,7 +253,11 @@ mod tests {
 
     impl Site {
         fn ask(&self, r: Request) -> (u16, Value) {
-            match handle(&r, &self.store, &self.keys, &Value::Null, &|q| if q == "down" { Err("no".into()) } else { Ok(json!({"answer": q})) }) {
+            self.ask_with(r, &|_, _| Ok(()))
+        }
+        fn ask_with(&self, r: Request, allowed: &Allowed) -> (u16, Value) {
+            let near = Neighbours { ask: &|q| if q == "down" { Err("no".into()) } else { Ok(json!({"answer": q})) }, allowed };
+            match handle(&r, &self.store, &self.keys, &Value::Null, &near) {
                 Reply::Json(status, v) => (status, v),
                 Reply::Page(_) => (200, Value::Null),
             }
@@ -193,6 +286,31 @@ mod tests {
         s.answer(ID, "rejected");
         assert_eq!(s.answer(ID, "approved"), 409);
         assert_eq!(s.get("/api/decided")["alerts"][0]["answer"]["verdict"], "rejected");
+    }
+
+    #[test]
+    fn a_false_alarm_is_recorded_as_an_intervention() {
+        let s = site();
+        s.answer(ID, "rejected");
+        assert_eq!(s.get("/api/decided")["alerts"][0]["answer"]["intervention"]["overruled"], "unauthorized_presence");
+    }
+
+    #[test]
+    fn an_answer_fits_its_schema() {
+        use event_store::schema::{load, problems};
+        let s = site();
+        s.answer(ID, "rejected");
+        let payload: Value = serde_json::from_str(&s.store.approvals().unwrap()[0][3]).unwrap();
+        assert_eq!(problems(&load("approval-artifact"), &payload), [""; 0]);
+    }
+
+    #[test]
+    fn an_old_approval_opens_nothing() {
+        let s = site();
+        let old = json!({"alert_id": ID, "person": "asha", "verdict": "approved", "actions": ["create_ticket"], "decided_at": 0.0, "expires_at": 86_400.0});
+        let text = old.to_string();
+        s.store.save_approval(ID, "asha", "approved", 0.0, &text, &sign(&s.keys.approval, &text)).unwrap();
+        assert_eq!(open_ticket(&s.store, &s.keys, &|_, _| Ok(()), ID), Err("the approval is older than a day".into()));
     }
 
     #[test]
@@ -238,6 +356,50 @@ mod tests {
     fn the_trace_of_an_unknown_event_is_not_found() {
         let body = json!({"event": "x"}).to_string();
         assert_eq!(site().ask(Request { method: "POST", path: "/api/trace", proxy_key: "p", person: "asha", from_page: true, body: &body }).0, 404);
+    }
+
+    fn post<'a>(path: &'a str, body: &'a str) -> Request<'a> {
+        Request { method: "POST", path, proxy_key: "p", person: "asha", from_page: true, body }
+    }
+
+    #[test]
+    fn an_approved_ticket_is_opened_and_can_be_closed() {
+        let s = site();
+        s.answer(ID, "approved");
+        assert_eq!(s.get("/api/decided")["alerts"][0]["ticket"]["opened_by"], "asha");
+        let body = json!({"alert_id": ID, "do": "close"}).to_string();
+        assert_eq!(s.ask(post("/api/ticket", &body)).1["open"], false);
+    }
+
+    #[test]
+    fn a_false_alarm_opens_no_ticket() {
+        let s = site();
+        s.answer(ID, "rejected");
+        let body = json!({"alert_id": ID, "do": "open"}).to_string();
+        assert_eq!(s.ask(post("/api/ticket", &body)).0, 409);
+        assert_eq!(s.store.ticket(ID).unwrap(), None);
+    }
+
+    #[test]
+    fn a_changed_answer_opens_no_ticket() {
+        let s = site();
+        s.answer(ID, "rejected");
+        rusqlite::Connection::open(s._dir.path().join("a.db"))
+            .unwrap()
+            .execute("UPDATE approvals SET verdict='approved', payload=replace(payload,'rejected','approved')", [])
+            .unwrap();
+        let body = json!({"alert_id": ID, "do": "open"}).to_string();
+        assert_eq!(s.ask(post("/api/ticket", &body)).0, 409);
+    }
+
+    #[test]
+    fn a_ticket_waits_until_the_rules_answer() {
+        let s = site();
+        let body = json!({"alert_id": ID, "verdict": "approved", "note": ""}).to_string();
+        let (status, reply) = s.ask_with(post("/api/decide", &body), &|_, _| Err("OPA is down".into()));
+        assert_eq!((status, reply["ticket_error"].as_str()), (200, Some("OPA is down")));
+        let again = json!({"alert_id": ID, "do": "open"}).to_string();
+        assert_eq!(s.ask(post("/api/ticket", &again)).1["open"], true);
     }
 
     #[test]

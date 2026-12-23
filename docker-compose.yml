@@ -2,8 +2,10 @@
 #   docker compose --profile core up -d          the pipeline
 #   core + frigate + obs                         the full site (make up-full)
 #   dev                                          pretend camera and a listener
-# Reserved for later versions, not here yet: agent (hermes, minicpm), knowledge
-# (arivien-kg, arivien-vector), cloud-gateway (arivien-gateway). See docs/00-coverage.md.
+#   agent                                        the way to a local language model (compose.agent.yml)
+#   cloud-gateway                                classified alerts to a cloud, over mTLS
+# The knowledge profile of the plan (arivien-kg, arivien-vector) is not needed: the graph
+# and the index run inside the services above. See docs/00-coverage.md.
 
 name: arivien
 
@@ -26,7 +28,7 @@ x-rust-env: &rust-env
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 x-build-args: &build-args
-  VERSION: ${ARIVIEN_VERSION:-0.4.0}
+  VERSION: ${ARIVIEN_VERSION:-0.5.0}
   COMMIT: ${ARIVIEN_COMMIT:-unknown}
 
 services:
@@ -52,7 +54,7 @@ services:
   arivien-normalizer:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/frigate-normalizer/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -73,7 +75,7 @@ services:
   arivien-semantic-validator:
     <<: *service
     profiles: [core]
-    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/semantic-validator/Dockerfile, args: *build-args }
     networks: [arivien-core, arivien-obs]
     volumes:
@@ -98,7 +100,7 @@ services:
   arivien-guardrails:
     <<: *service
     profiles: [core]
-    image: arivien/guardrails:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/guardrails:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/guardrail-engine/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-semantic-validator: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -114,7 +116,7 @@ services:
   arivien-harness:
     <<: *service
     profiles: [core]
-    image: arivien/harness:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/harness:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/harness/Dockerfile, args: *build-args }
     depends_on:
       mosquitto: { condition: service_healthy }
@@ -128,17 +130,40 @@ services:
       HARNESS_MAX_TOKENS: ${HARNESS_MAX_TOKENS:-4000}
       HARNESS_MAX_COST_USD: ${HARNESS_MAX_COST_USD:-0.05}
       HARNESS_MAX_SECONDS: ${HARNESS_MAX_SECONDS:-20}
+      PLANNER: ${PLANNER:-mock}               # mock = fixed steps, hermes = a local model chooses
+      AGENT_URL: ${AGENT_URL:-}
+      AGENT_MODEL: ${AGENT_MODEL:-local}
     volumes:
       - ./policies:/policies:ro
       - arivien-store:/data
     secrets: [mqtt_harness]
+
+  # Blurs people and number plates. The only service that gets pictures from Frigate, and it
+  # has no way out: the network it shares with Frigate is internal.
+  arivien-redactor:
+    <<: *service
+    profiles: [core]
+    image: arivien/redactor:${ARIVIEN_VERSION:-0.5.0}
+    build: { context: ., dockerfile: crates/redactor/Dockerfile, args: *build-args }
+    networks: [arivien-core, arivien-pictures, arivien-obs]
+    mem_limit: 256m
+    environment:
+      <<: *rust-env
+      FRIGATE_URL: ${FRIGATE_URL:-http://frigate:5000}
+      VISION_URL: ${VISION_URL:-}             # empty: pictures are blurred but not described
+      VISION_MODEL: ${VISION_MODEL:-local}
+      VISION_SECONDS: ${VISION_SECONDS:-12}
+      PICTURES_KEEP_DAYS: ${PICTURES_KEEP_DAYS:-7}
+    volumes:
+      - ./policies:/policies:ro
+      - arivien-pictures:/pictures            # blurred pictures only
 
   # Ask your cameras. It answers from the index and sees neither the event store nor the
   # internet. A question about another site is refused by OPA.
   arivien-rag:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/rag/Dockerfile, args: *build-args }
     depends_on: { opa: { condition: service_healthy }, arivien-rag-indexer: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -153,7 +178,7 @@ services:
   arivien-rag-indexer:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.5.0}
     command: ["/usr/local/bin/arivien-rag-indexer"]
     depends_on: { arivien-guardrails: { condition: service_healthy } }
     networks: [arivien-obs]
@@ -179,7 +204,7 @@ services:
   arivien-console:
     <<: *service
     profiles: [core]
-    image: arivien/console:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/console:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/console/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-front, arivien-obs]
@@ -195,7 +220,7 @@ services:
   arivien-notifier:
     <<: *service
     profiles: [core]
-    image: arivien/notifier:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/notifier:${ARIVIEN_VERSION:-0.5.0}
     build: { context: ., dockerfile: crates/notifier/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
@@ -207,11 +232,40 @@ services:
       ARIVIEN_URL: ${ARIVIEN_URL:-}
     secrets: [mqtt_notifier, phone]
 
+  # ---- agent ----------------------------------------------------------------
+  # The only way to the language model, which runs on this computer or another one on site.
+  # The agent and the redactor stay without a route: they reach this address and no other.
+  arivien-model:
+    <<: *service
+    profiles: [agent]
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    networks: [arivien-core, arivien-edge]
+    extra_hosts: ["model-host:${MODEL_HOST:-host-gateway}"]
+    environment: { MODEL_PORT: "${MODEL_PORT:-9931}" }
+    volumes: ["./configs/caddy/model.Caddyfile:/etc/caddy/Caddyfile:ro"]
+    tmpfs: [/tmp, /config, /data]
+    secrets: [model_key]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"], interval: 15s, timeout: 5s, retries: 5 }
+
+  # ---- cloud-gateway --------------------------------------------------------
+  arivien-gateway:
+    <<: *service
+    profiles: [cloud-gateway]
+    image: arivien/gateway:${ARIVIEN_VERSION:-0.5.0}
+    build: { context: ., dockerfile: crates/gateway/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs, arivien-cloud-egress]
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_gateway
+      CLOUD_URL: ${CLOUD_URL:-}
+    secrets: [mqtt_gateway, cloud_ca, cloud_cert, cloud_key]
+
   # Looks after the SQLite files: scheduled backups, restore and audit queries.
   arivien-store:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.4.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.5.0}
     depends_on: { arivien-normalizer: { condition: service_healthy } }
     network_mode: none
     command: ["sh", "/scripts/backup.sh", "loop"]
@@ -245,7 +299,7 @@ services:
     stop_grace_period: 30s
     shm_size: ${FRIGATE_SHM:-256mb}     # about 64 MB for each 1080p camera
     depends_on: { mosquitto: { condition: service_healthy } }
-    networks: [arivien-edge]
+    networks: [arivien-edge, arivien-pictures]
     environment: { TZ: "${TZ:-Asia/Kolkata}" }
     volumes:
       - ./configs/frigate/config.yml:/config/config.yml:ro
@@ -330,6 +384,7 @@ services:
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     cap_add: [NET_BIND_SERVICE]
     networks: [arivien-edge, arivien-front, arivien-obs]
+    environment: { CAMERAS: "${CAMERAS:-}" }   # shown live on the approval screen
     ports:
       - "${EDGE_BIND:-127.0.0.1}:8443:8443"   # approval screen
       - "${EDGE_BIND:-127.0.0.1}:8444:8444"   # Frigate
@@ -369,6 +424,19 @@ services:
     secrets: []
     healthcheck: { test: ["CMD", "pgrep", "nc"], interval: 30s }
 
+  # Pretends to be Frigate, a vision model and a cloud, for scripts/acceptance-test.sh
+  site-stub:
+    <<: *service
+    profiles: [dev]
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    networks: [arivien-core, arivien-pictures, arivien-cloud-egress]
+    volumes:
+      - ./configs/caddy/stubs.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./tests/pictures:/pictures:ro
+      - ./certs/cloud-test:/certs:ro
+    tmpfs: [/tmp, /config, /data]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/api/version"], interval: 5s, timeout: 5s, retries: 5 }
+
   mosquitto-sub:
     <<: *dev
     entrypoint: ["sh", "/scripts/listen.sh"]
@@ -380,8 +448,9 @@ networks:
   arivien-edge: {}                       # cameras, Frigate, Caddy
   arivien-core: { internal: true }       # no way out
   arivien-obs: { internal: true }        # no way out
+  arivien-pictures: { internal: true }   # Frigate and the redactor
   arivien-front: { internal: true }      # Caddy and the approval screen
-  arivien-cloud-egress: {}               # phone messages; later arivien-gateway
+  arivien-cloud-egress: {}               # phone messages, arivien-gateway
 
 volumes:
   frigate-config:
@@ -390,6 +459,7 @@ volumes:
   arivien-store:
   arivien-raw:
   rag-index:
+  arivien-pictures:
   prometheus-data:
   grafana-data:
   backup:
@@ -402,6 +472,11 @@ secrets:                                 # made by scripts/init-secrets.sh
   mqtt_harness: { file: ./secrets/arivien-harness }
   mqtt_console: { file: ./secrets/arivien-console }
   mqtt_notifier: { file: ./secrets/arivien-notifier }
+  mqtt_gateway: { file: ./secrets/arivien-gateway }
+  model_key: { file: ./secrets/model_key }
+  cloud_ca: { file: "${CLOUD_DIR:-./secrets/cloud}/ca.crt" }        # these three come with the cloud
+  cloud_cert: { file: "${CLOUD_DIR:-./secrets/cloud}/site.crt" }
+  cloud_key: { file: "${CLOUD_DIR:-./secrets/cloud}/site.key" }
   console_proxy_key: { file: ./secrets/console_proxy_key }
   approval_key: { file: ./secrets/approval_key }
   phone: { file: ./secrets/phone.json }

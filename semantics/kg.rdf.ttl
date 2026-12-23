@@ -6,9 +6,9 @@
 @prefix site: <https://arivien.local/id/site/> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 
-arv:graph owl:versionInfo "kg-1.0.0" .
+arv:graph owl:versionInfo "kg-1.1.0" .
 
-site:main a arv:Site ; arv:hasCamera cam:dock .
+site:main a arv:Site ; arv:hasCamera cam:dock, cam:webcam .
 
 zone:after_hours a arv:RestrictedZone ; arv:locatedIn site:main ; arv:adjacentTo zone:entrance .
 zone:stock_room a arv:RestrictedZone ; arv:locatedIn site:main ; arv:adjacentTo zone:loading_dock .
@@ -19,3 +19,4 @@ zone:loading_dock a arv:LoadingZone ; arv:locatedIn site:main .
 
 # Where the camera hangs. It can see more zones than this one.
 cam:dock a arv:Camera ; arv:hangsIn zone:loading_dock .
+cam:webcam a arv:Camera ; arv:hangsIn zone:after_hours .    # only for compose.webcam.yml

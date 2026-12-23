@@ -149,7 +149,8 @@ impl Graph {
 mod tests {
     use super::*;
 
-    const PREFIX: &str = "@prefix a: <https://arivien.local/ns#> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . ";
+    const PREFIX: &str =
+        "@prefix a: <https://arivien.local/ns#> . @prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . ";
 
     fn graph(text: &str) -> Graph {
         let mut g = Graph::default();
@@ -165,7 +166,13 @@ mod tests {
 
     #[test]
     fn the_order_of_sentences_does_not_matter() {
-        let facts = ["a:x a a:Dog .", "a:Dog rdfs:subClassOf a:Animal .", "a:Animal rdfs:subClassOf a:Thing .", "a:y a:near a:x .", "a:near a owl:SymmetricProperty ; rdfs:domain a:Place ."];
+        let facts = [
+            "a:x a a:Dog .",
+            "a:Dog rdfs:subClassOf a:Animal .",
+            "a:Animal rdfs:subClassOf a:Thing .",
+            "a:y a:near a:x .",
+            "a:near a owl:SymmetricProperty ; rdfs:domain a:Place .",
+        ];
         let all = |g: Graph| g.facts().cloned().collect::<Vec<_>>();
         let forwards = graph(&facts.join(" "));
         assert!(forwards.has(&arv("x"), TYPE, &arv("Thing")) && forwards.has(&arv("x"), TYPE, &arv("Place")));

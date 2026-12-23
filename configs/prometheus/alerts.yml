@@ -8,6 +8,19 @@ groups:
       - alert: EventsHeld
         expr: sum(increase(arivien_decisions_total{decision="hold"}[15m])) > 0
         annotations: { summary: "Guardrails hold events: check semantics, zones and the disk" }
+      # Normally something is always suppressed. Only held events mean that the rules themselves fail.
+      - alert: HeldAndNothingSuppressed
+        expr: sum(increase(guardrail_held_total[30m])) > 0 and sum(increase(guardrail_suppressed_total[30m])) == 0
+        annotations: { summary: "Events are held and none is suppressed: the guardrails cannot judge" }
+      - alert: MessagesQuarantined
+        expr: increase(events_quarantined_total[15m]) > 0
+        annotations: { summary: "Frigate sends messages that nobody can read: make quarantine shows them" }
+      - alert: AgentLayerFails
+        expr: sum by (layer) (increase(agent_failures_total[1h])) > 5
+        annotations: { summary: "The layer {{ $labels.layer }} fails again and again" }
+      - alert: ApprovalsNotAnswered
+        expr: human_approval_pending > 0 and increase(human_approval_timeout_total[1h]) > 3
+        annotations: { summary: "Alerts wait for a person and nobody answers" }
       - alert: AgentBudgetUsedUp
         expr: sum(increase(arivien_budget_exhausted_total[1h])) > 3
         annotations: { summary: "The agent often stops before it finishes" }

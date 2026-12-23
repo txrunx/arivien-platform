@@ -32,4 +32,14 @@ test_nobody_changes_a_rule if not data.system.authz.allow with input as {"method
 
 test_nobody_changes_the_list if not data.system.authz.allow with input as {"method": "PATCH", "path": ["v1", "data", "arivien"]}
 
+stamp(zones) := {"semantics_version": sprintf("%s;thresholds-1.1.0+min_duration_s=3;events-1.1.0;glossary-1.1.0", [zones])}
+
+test_known_definitions_fit if data.arivien.semantics.fits with input as stamp("zones-1.9.0")
+
+test_a_new_main_version_does_not_fit if not data.arivien.semantics.fits with input as stamp("zones-2.0.0")
+
+test_a_missing_part_does_not_fit if not data.arivien.semantics.fits with input as {"semantics_version": "zones-1.1.0"}
+
+test_no_version_does_not_fit if not data.arivien.semantics.fits with input as {}
+
 test_missing_input_needs_a_person if data.arivien.approval.required with input as {}

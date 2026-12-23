@@ -1,7 +1,12 @@
 //! arivien-console: the approval screen, and reminders for alerts nobody answered.
 
-use console::{audit, handle, Keys, Reply, Request};
-use event_store::{bus::Bus, env, env_num, now, telemetry, web, Store, TOPIC_PHONE, TOPIC_REMINDER};
+use console::{audit, handle, Keys, Neighbours, Reply, Request};
+use event_store::{
+    bus::Bus,
+    env, env_num,
+    gates::{tool_ld, Gates},
+    now, telemetry, web, Store, TOPIC_PHONE, TOPIC_REMINDER,
+};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
@@ -33,7 +38,11 @@ fn main() {
     }
     let remind_after = env_num("REMIND_AFTER_S", 300.0);
     telemetry::log(SERVICE, "info", "starting", json!({"remind_after_s": remind_after}));
+    for metric in ["human_approval_timeout_total", "human_interventions_total"] {
+        telemetry::count(metric, 0.0);
+    }
     telemetry::serve_metrics();
+    let gates = Gates::from_env();
     let server = Server::http(env("CONSOLE_ADDR", "0.0.0.0:8080")).expect("CONSOLE_ADDR");
     let bus = Bus::connect(SERVICE, &[TOPIC_PHONE]);
     let mut phone = Value::Null;
@@ -44,27 +53,46 @@ fn main() {
                 phone = serde_json::from_slice(&m.payload).unwrap_or_default();
                 bus.done(&m);
             }
-            answer(request, &store, &keys, &phone);
+            answer(request, &store, &keys, &phone, &gates);
         }
-        if remind_after > 0.0 && now() >= next_check {
-            next_check = now() + 5.0;
+        if now() < next_check {
+            continue;
+        }
+        next_check = now() + 5.0;
+        if let Ok(waiting) = store.waiting_count() {
+            telemetry::set("human_approval_pending", waiting.into());
+        }
+        if remind_after > 0.0 {
             let due = store.due_reminders(now() - REMIND_NO_LONGER_AFTER_S, now() - remind_after).unwrap_or_default();
             for (alert_id, alert) in due {
                 if bus.send(TOPIC_REMINDER, &alert) {
                     let _ = store.save_reminder(&alert_id);
                     telemetry::add("arivien_reminders_total", "service", SERVICE, 1.0);
+                    telemetry::count("human_approval_timeout_total", 1.0);
                 }
             }
         }
     }
 }
 
-fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &Value) {
+fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &Value, gates: &Gates) {
     let mut body = String::new();
     let readable = request.as_reader().take(10_000).read_to_string(&mut body).is_ok();
     let header = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map_or("", |h| h.value.as_str()).to_string();
     let (proxy_key, person) = (header("X-Arivien-Proxy"), header("X-Arivien-User"));
     let (method, url) = (request.method().to_string(), request.url().to_string());
+    // The approval is the id of the alert that the person answered. Both gates look again.
+    let allowed = |event: &event_store::NormalizedEvent, tool: &str| {
+        let shapes = gates.validate(&tool_ld(event, 0, tool, Some(&event.key())))?;
+        if !shapes.conforms {
+            return Err(shapes.messages.join(", "));
+        }
+        match gates.opa("tools/verdict", &json!({ "tool": tool }))?.as_str() {
+            Some("needs_approval" | "allow") => Ok(()),
+            _ => Err("the policy forbids this".into()),
+        }
+    };
+    let ask = |q: &str| web::post(&format!("{}/query", web::url("RAG_URL", "http://arivien-rag:8080")), &json!({ "text": q }), Duration::from_secs(5));
     let reply = handle(
         &Request {
             method: &method,
@@ -74,11 +102,17 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
             from_page: header("X-Arivien-Action") == "1" && readable,
             body: &body,
         },
-        store, keys, phone, &|q| web::post(&format!("{}/query", web::url("RAG_URL", "http://arivien-rag:8080")), &json!({ "text": q }), Duration::from_secs(5)),
+        store,
+        keys,
+        phone,
+        &Neighbours { ask: &ask, allowed: &allowed },
     );
     let (status, kind, text) = match reply {
         Reply::Page(html) => (200, "text/html; charset=utf-8", html.to_string()),
-        Reply::Json(status, v) => (status, "application/json", v.to_string()),
+        Reply::Json(status, v) => {
+            telemetry::count("human_interventions_total", f64::from(u8::from(v["intervention"].is_object())));
+            (status, "application/json", v.to_string())
+        }
     };
     if url == "/api/decide" {
         telemetry::add("arivien_answers_total", "status", &status.to_string(), 1.0);
@@ -90,7 +124,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"),
     ] {
         response.add_header(Header::from_bytes(name, value).expect("fixed header"));
     }

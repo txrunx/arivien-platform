@@ -46,7 +46,7 @@ fn health(e: &Engine) -> (u16, Value) {
     }
     let age = number("indexed_at").map(|t| now() - t);
     let fresh = age.is_some_and(|a| a < TOO_OLD_S);
-    let counts = json!({"events": e.index.count("event"), "summaries": e.index.count("summary"), "documents": e.index.count("document")});
+    let counts = json!({"events": e.index.count("event"), "summaries": e.index.count("summary"), "documents": e.index.count("document"), "clips": e.index.count("clip")});
     let body = json!({"ok": fresh, "index_age_s": age.map(f64::round), "index": counts, "version": e.config.version, "site": e.semantics.site()});
     (if fresh { 200 } else { 503 }, body)
 }
@@ -63,10 +63,27 @@ fn ask(e: &Engine, gates: &Gates, with_answer: bool, body: &str) -> (u16, Value)
         let input = json!({"own_site": own, "requested_site": wanted, "corpora": corpora});
         gates.opa("retrieval/allow", &input)?.as_bool().ok_or("OPA did not say yes or no".to_string())
     };
-    match e.ask(&q, now(), &scope) {
+    let started = now();
+    let trace = q.trace_id.clone().filter(|t| t.len() == 32).unwrap_or_else(telemetry::new_trace);
+    match e.ask(&q, started, &scope) {
         Ok(a) => {
+            // Several questions can belong to one event, so the time tells them apart.
+            let about = [
+                ("route", event_store::tag(&a.route)),
+                ("reason", a.reason.unwrap_or("answered").into()),
+                ("sources", a.citations.len().to_string()),
+                ("tries", a.budget_used.max_loops.to_string()),
+                ("compared", a.budget_used.max_rerank.to_string()),
+                ("context_tokens", a.budget_used.max_context_tokens.to_string()),
+            ];
+            telemetry::child(SERVICE, ("question", (started * 1000.0) as usize), None, &trace, (started, now()), &about);
             e.record(&q.text, &a);
-            telemetry::log(SERVICE, "info", "question", json!({"route": a.route, "abstained": a.abstained, "reason": a.reason, "sources": a.citations.len(), "loops": a.budget_used.max_loops}));
+            telemetry::log(
+                SERVICE,
+                "info",
+                "question",
+                json!({"route": a.route, "abstained": a.abstained, "reason": a.reason, "sources": a.citations.len(), "loops": a.budget_used.max_loops}),
+            );
             let mut v = json!(a);
             if !with_answer {
                 v.as_object_mut().expect("an answer").remove("answer");

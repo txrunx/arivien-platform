@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ToolInvocation",
+  "description": "One tool call of the agent, also one that did not run. The key of the row names event and step. Rust: harness::Observation. Table: tool_calls.",
+  "type": "object",
+  "required": [
+    "tool",
+    "args",
+    "risk",
+    "outcome",
+    "result"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string"
+    },
+    "args": {
+      "type": "object"
+    },
+    "risk": {
+      "enum": [
+        "READ",
+        "WRITE",
+        "EXECUTE",
+        "CRITICAL",
+        null
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "ran",
+        "failed",
+        "rejected",
+        "waits_for_approval",
+        "denied"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Ok": {},
+        "Err": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

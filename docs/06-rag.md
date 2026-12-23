@@ -34,7 +34,8 @@ Please know before you show it to anybody:
   cannot invent anything, and it cannot explain or combine either.
 - **The vectors are simple.** They are computed from words and letters, not by a trained model.
   Words with the same meaning are joined by the glossary, not by the vectors.
-- **It does not see video.** It knows events that passed the guardrails, and your documents.
+- **It does not see video.** It knows events that passed the guardrails, and your documents. A
+  description of a blurred picture is added only when a vision model is connected.
 - The questions of the evaluation were written by the developers. The numbers in 9.4 show that
   the parts work together, not how good it is with the questions of your customers.
 - English only.
@@ -46,7 +47,7 @@ Please know before you show it to anybody:
 | `event` | Events with the decision `pass` | One sentence | `1797993812.7-abc:loitering` |
 | `summary` | The same events, counted | A day, a night or a week | `summary:night:2026-12-22` |
 | `document` | `site-docs/<site>/*.md` | The text under one `##` heading | `doc:after-hours-policy#who-may-enter-after-closing` |
-| clip captions | - | Not built: no model writes captions | reserved: `clip` |
+| `clip` | What a vision model said about a blurred picture. Empty unless one is connected | One sentence | `clip:1797993812.7-abc:loitering` |
 
 **Never in the index:** raw camera messages, names, number plates, faces, pictures and their
 addresses, notes that people write with an answer, and events that were suppressed or held.
@@ -127,9 +128,25 @@ the change of recall@5 when only this part is switched, on our 44 questions.
 |---|---|---|---|---|
 | 3.1 | Multi-query: also ask with other words of the glossary | built, **off** | When people use many different words | 0.00 |
 | 3.2 | RAG-Fusion: join the lists by rank | built, on | With more than one list | 0.00 |
-| 3.3 | Decomposition: split a question in parts | `not_started` | Needs a language model | - |
-| 3.4 | Step-back: ask a more general question first | `not_started` | Needs a language model | - |
-| 3.5 | HyDE: search with an invented answer | `not_started` | Needs a language model. Works against "do not invent" | - |
+| 3.3 | Decomposition: split a question in parts | `deferred` | Needs a language model | - |
+| 3.4 | Step-back: ask a more general question first | `deferred` | Needs a better language model than the one tried | - |
+| 3.5 | HyDE: search with an invented answer | `deferred` | Needs a language model. Works against "do not invent" | - |
+
+### 3.1 Multi-query
+
+The question is asked again with the other words of the glossary for the same thing: "lorry" also as
+"truck". No model invents the other questions.
+
+### 3.2 RAG-Fusion
+
+Each list gives points by place, 1 / (60 + place). An entry that is in several lists comes first.
+
+### 3.3 Decomposition, 3.4 step-back, 3.5 HyDE
+
+Not built. The flags are there, and the service refuses to start when one is on, so nobody can
+believe that they work. The reasons are in the table and in the [ledger](00-coverage.md#xc-3-rag-plane).
+
+### Why the gain is zero
 
 Multi-query brings nothing because the synonyms are in the index already (5.1). Fusion brings
 nothing yet because the index is small. It costs almost nothing, so it stays on.
@@ -164,7 +181,22 @@ flowchart TD
 | 4.2 | Semantic: `semantic` | Words and vectors over all entries |
 | 4.3 | Document: `document` | Only site documents, without filters for time or zone |
 
-**4.4 Route observability.** Each answer names its `route`. `rag_queries_total{route}` counts
+### 4.1 Logical routing
+
+A question with a time, zone, camera or thing becomes filters in SQL. "Next to" adds the neighbours
+from the site graph, and "what happened" takes the daily summary first.
+
+### 4.2 Semantic routing
+
+A question without such words is compared with everything by words and vectors.
+
+### 4.3 Document routing
+
+"Policy", "allowed" or "what should" leads to the site documents. Time and zone are no filters there.
+
+### 4.4 Route observability
+
+Each answer names its `route`. `rag_queries_total{route}` counts
 them, and the table `questions` keeps question, way and sources for 30 days.
 
 **Minimal example:** "What happened next to the stock room yesterday?" takes `graph` and finds
@@ -174,18 +206,26 @@ events in the loading dock. **Production variant:** add the words of the custome
 
 ## 5. Indexing strategies
 
-**5.1 Multi-representation.** Each entry has the sentence that is shown, and synonyms that are
+### 5.1 Multi-representation
+
+Each entry has the sentence that is shown, and synonyms that are
 only searched. So "lorry" finds "truck", and the answer still says what is stored.
 
-**5.2 Hierarchical summaries.** For each day, night and week the indexer counts events by kind and
+### 5.2 Hierarchical summaries
+
+For each day, night and week the indexer counts events by kind and
 zone. A question about a night gets the summary first and then its events. A night belongs to the
 day on which it begins. Without summaries recall falls from 0.97 to 0.93. They are counted by
 code, not written by a model.
 
-**5.3 Token-level precision.** `not_started`: entries are single sentences, and at most 30 are
+### 5.3 Token-level precision
+
+`deferred`: entries are single sentences, and at most 30 are
 compared word by word anyway.
 
-**5.4 Index freshness and rebuild.** The indexer looks every 10 seconds, and compares everything
+### 5.4 Index freshness and rebuild
+
+The indexer looks every 10 seconds, and compares everything
 once an hour so that deleted events disappear. It rebuilds by itself when glossary, ontology,
 settings or vectors change.
 
@@ -206,16 +246,22 @@ flowchart LR
   w & v --> j["join by rank"] --> r["compare again<br/>at most 30"] --> c["at most 5 sources,<br/>1200 tokens"]
 ```
 
-**6.1 Hybrid keyword and vector.** FTS5 finds exact words. The vectors, 384 numbers made from words
+### 6.1 Hybrid keyword and vector
+
+FTS5 finds exact words. The vectors, 384 numbers made from words
 and parts of words, find similar spelling. Measured gain of both over vectors alone: 0.00 on our
 questions.
 
-**6.2 Reranking.** A formula compares question and entry once more: how many words are covered, by
+### 6.2 Reranking
+
+A formula compares question and entry once more: how many words are covered, by
 the same word, a synonym or a similar form. **It is not a cross-encoder model.** Gain: precision
 from 0.96 to 0.99. Seam for a model: trait `Embedder`, see the
 [ledger](00-coverage.md#xc-3-rag-plane).
 
-**6.3 Context budget.** `top_k` 5, `max_rerank` 30, `max_context_tokens` 1200, `max_loops` 2. A
+### 6.3 Context budget
+
+`top_k` 5, `max_rerank` 30, `max_context_tokens` 1200, `max_loops` 2. A
 request can make them smaller, never larger.
 
 **Minimal example:** `"budget": {"top_k": 2, "max_rerank": 10, "max_context_tokens": 300, "max_loops": 1}`
@@ -233,13 +279,19 @@ flowchart LR
   b -->|"no, last time"| e["I do not know"]
 ```
 
-**7.1 Relevance grading.** Below `min_relevance` 0.45 an entry does not count. Every important
+### 7.1 Relevance grading
+
+Below `min_relevance` 0.45 an entry does not count. Every important
 word of the question must be found somewhere, otherwise the question is about something unknown.
 
-**7.2 Re-retrieve and rewrite.** `truk at the loadng dock` becomes `truck at the loading dock`. Only
+### 7.2 Re-retrieve and rewrite
+
+`truk at the loadng dock` becomes `truck at the loading dock`. Only
 words that exist in the glossary or the index are used.
 
-**7.3 Abstain.** The most important part. `reason` says why:
+### 7.3 Abstain
+
+The most important part. `reason` says why:
 
 | `reason` | Meaning |
 |---|---|
@@ -249,7 +301,9 @@ words that exist in the glossary or the index are used.
 | `other_site` | Asks about another site |
 | `scope_unavailable` | OPA does not answer, so nothing is searched |
 
-**7.4 Bounded loops.** At most `max_loops` tries, the first one included.
+### 7.4 Bounded loops
+
+At most `max_loops` tries, the first one included.
 
 **Minimal example:** "did anyone steal a bike at 3am last Tuesday" gives `"abstained": true`.
 **Production variant:** read the abstained questions once a week. They show missing words and

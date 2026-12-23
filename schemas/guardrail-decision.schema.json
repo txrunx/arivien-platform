@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GuardrailDecision",
+  "description": "What the fixed rules decided, and why. Rust: event_store::GuardrailDecision. Table: decisions.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "trace_id",
+    "decision",
+    "reason",
+    "rules",
+    "pii_actions",
+    "semantics_version",
+    "shacl_report_id",
+    "decided_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {
+      "type": "string"
+    },
+    "event_type": {
+      "enum": [
+        "unauthorized_presence",
+        "potential_concealment",
+        "loitering",
+        "vehicle_dwell",
+        "person_presence",
+        "unclassified"
+      ]
+    },
+    "trace_id": {
+      "type": "string"
+    },
+    "decision": {
+      "enum": [
+        "pass",
+        "suppress",
+        "hold",
+        "abstain"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule",
+          "passed",
+          "detail"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pii_actions": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "raw_payload_removed"
+        ]
+      }
+    },
+    "semantics_version": {
+      "type": "string"
+    },
+    "shacl_report_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "decided_at": {
+      "type": "number"
+    }
+  }
+}

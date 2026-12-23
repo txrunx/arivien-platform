@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApprovalArtifact",
+  "description": "The answer of a person. The signature (HMAC-SHA-256) covers exactly this text and is stored beside it. Code: console::decide. Table: approvals.",
+  "type": "object",
+  "required": [
+    "alert_id",
+    "trace_id",
+    "verdict",
+    "person",
+    "note",
+    "decided_at",
+    "expires_at",
+    "actions",
+    "policy_version",
+    "intervention"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "alert_id": {
+      "type": "string"
+    },
+    "trace_id": {
+      "type": "string"
+    },
+    "verdict": {
+      "enum": [
+        "approved",
+        "rejected"
+      ]
+    },
+    "person": {
+      "type": "string",
+      "minLength": 1
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "decided_at": {
+      "type": "number"
+    },
+    "expires_at": {
+      "type": "number"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "policy_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "intervention": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "overruled",
+        "raised_because"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "overruled": {
+          "type": "string"
+        },
+        "raised_because": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

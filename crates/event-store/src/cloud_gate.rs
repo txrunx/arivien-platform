@@ -1,17 +1,39 @@
 //! Classification gate for the only way out of the site.
-//! SEAM: the future `arivien-gateway` service (profile cloud-gateway) calls this
-//! on every alert before it sends anything. `arivien-notifier` uses it today.
+//! `arivien-gateway` (profile cloud-gateway) sends only what comes out here, and
+//! `arivien-notifier` builds its phone messages from it.
 
 use serde_json::{Map, Value};
 
 /// Only these fields may leave, and only when nothing forbidden is present.
 const ALLOWED: [&str; 12] = [
-    "alert_id", "trace_id", "event_type", "severity", "requires_human_approval", "budget_exhausted", "steps_used", "created_at",
-    "semantics_version", "policy_version", "procedural_version", "planner",
+    "alert_id",
+    "trace_id",
+    "event_type",
+    "severity",
+    "requires_human_approval",
+    "budget_exhausted",
+    "steps_used",
+    "created_at",
+    "semantics_version",
+    "policy_version",
+    "procedural_version",
+    "planner",
 ];
 const FORBIDDEN: [&str; 14] = [
-    "raw_payload", "snapshot", "thumbnail", "image", "frame", "video", "clip", "sub_label", "recognized_license_plate", "plate", "face",
-    "name", "path_data", "redacted_snapshot_ref",
+    "raw_payload",
+    "snapshot",
+    "thumbnail",
+    "image",
+    "frame",
+    "video",
+    "clip",
+    "sub_label",
+    "recognized_license_plate",
+    "plate",
+    "face",
+    "name",
+    "path_data",
+    "redacted_snapshot_ref",
 ];
 const LONGEST_TEXT: usize = 256; // no field above needs more; pictures as text do
 

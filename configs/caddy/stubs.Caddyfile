@@ -1,0 +1,36 @@
+# Tests only: a pretend Frigate, a pretend vision model and a pretend cloud.
+{
+	admin off
+	auto_https off
+}
+:5000 {
+	handle /api/version {
+		respond "stub"
+	}
+	handle /api/events/*/snapshot.jpg {
+		root * /pictures
+		rewrite * /person.jpg
+		file_server
+	}
+	handle /api/events/* {
+		header Content-Type application/json
+		respond `{"label":"person","data":{"box":[0.4,0.1,0.15,0.8]}}`
+	}
+	respond 404
+}
+:8080 {
+	header Content-Type application/json
+	respond `{"choices":[{"message":{"content":"One person carries a large box, plate KA05."}}],"usage":{"total_tokens":300}}`
+}
+# It takes only a site with a certificate, and prints what it got.
+https://site-stub:8443 {
+	tls /certs/server.crt /certs/server.key {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /certs/ca.crt
+		}
+	}
+	log
+	log_append body {http.request.body}
+	respond 200
+}

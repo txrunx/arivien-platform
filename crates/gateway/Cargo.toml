@@ -1,0 +1,21 @@
+[package]
+name = "gateway"
+description = "Sends classified alerts to a cloud over mTLS. Off unless the profile cloud-gateway is started"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "arivien-gateway"
+path = "src/main.rs"
+
+[dependencies]
+event-store.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

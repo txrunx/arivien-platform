@@ -2,8 +2,8 @@
 
 use event_store::{gates::ShaclReport, semantics::Semantics, *};
 use harness::{policy::*, *};
-use serde_json::{json, Value};
 use semantic_validator::Validator;
+use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -19,10 +19,12 @@ struct Local {
     shacl_down: bool,
     opa_down: bool,
     asked: Vec<String>,
+    checkpoints: usize,
+    other_semantics: bool,
 }
 
 fn gate() -> Local {
-    Local { shacl_down: false, opa_down: false, asked: vec![] }
+    Local { shacl_down: false, opa_down: false, asked: vec![], checkpoints: 0, other_semantics: false }
 }
 
 fn validator() -> &'static Validator {
@@ -33,14 +35,37 @@ fn validator() -> &'static Validator {
 impl Gate for Local {
     fn shapes(&mut self, stage: &str, data: &Value) -> Result<ShaclReport, String> {
         self.asked.push(stage.into());
-        if self.shacl_down { Err("down".into()) } else { ShaclReport::read(validator().validate(&data.to_string())?) }
+        if self.shacl_down {
+            Err("down".into())
+        } else {
+            ShaclReport::read(validator().validate(&data.to_string())?)
+        }
     }
     fn tool(&mut self, name: &str) -> Result<Verdict, String> {
-        if self.opa_down { Err("down".into()) } else { Ok(policy().tool(name)) }
+        if self.opa_down {
+            Err("down".into())
+        } else {
+            Ok(policy().tool(name))
+        }
     }
     fn approval(&mut self, event_type: &str, reasons: &[String], waiting: &[String]) -> Result<bool, String> {
         let high = ["unauthorized_presence", "potential_concealment"].contains(&event_type);
-        if self.opa_down { Err("down".into()) } else { Ok(high || !reasons.is_empty() || !waiting.is_empty()) }
+        if self.opa_down {
+            Err("down".into())
+        } else {
+            Ok(high || !reasons.is_empty() || !waiting.is_empty())
+        }
+    }
+    fn semantics(&mut self, _: &str) -> Result<bool, String> {
+        if self.opa_down {
+            Err("down".into())
+        } else {
+            Ok(!self.other_semantics)
+        }
+    }
+    fn done(&mut self, step: usize, _: &Observation) {
+        assert_eq!(step, self.checkpoints + 1);
+        self.checkpoints = step;
     }
 }
 
@@ -50,9 +75,20 @@ fn high_risk() -> GuardedEvent {
 
 fn seen(event_type: EventType, zone: &str, duration_s: f64) -> GuardedEvent {
     let event = NormalizedEvent {
-        event_id: "1.0-a".into(), trace_id: "t".into(), event_type, status: EventStatus::Emitted, lifecycle: Lifecycle::Update,
-        camera: "dock".into(), zone: Some(zone.into()), label: "truck".into(), score: Some(0.9), started_at: 0.0, duration_s,
-        semantics_version: String::new(), redacted_snapshot_ref: None, raw_payload: None,
+        event_id: "1.0-a".into(),
+        trace_id: "t".into(),
+        event_type,
+        status: EventStatus::Emitted,
+        lifecycle: Lifecycle::Update,
+        camera: "dock".into(),
+        zone: Some(zone.into()),
+        label: "truck".into(),
+        score: Some(0.9),
+        started_at: 0.0,
+        duration_s,
+        semantics_version: String::new(),
+        redacted_snapshot_ref: None,
+        raw_payload: None,
     };
     let g = guardrail_engine::guard(&event, Ok(&Semantics::load(format!("{ROOT}/semantics")).unwrap()));
     assert_eq!(g.decision.decision, GuardrailOutcome::Pass);
@@ -101,6 +137,52 @@ fn a_low_risk_event_only_notifies() {
     let a = run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, history);
     assert_eq!((a.topic(), a.requires_human_approval), (TOPIC_NOTIFY, false));
     assert!(a.summary.contains("2 earlier in 24 hours"), "{}", a.summary);
+}
+
+#[test]
+fn tool_calls_fit_their_schema() {
+    let a = play(vec![call("zone_history"), call("create_ticket"), call("shell"), finish(&[])]);
+    assert_eq!(a.observations.len(), 3);
+    for o in &a.observations {
+        assert_eq!(schema::problems(&schema::load("tool-invocation"), &json!(o)), [""; 0]);
+    }
+}
+
+#[test]
+fn each_step_is_saved_before_the_next_one() {
+    let mut g = gate();
+    let a = run(&low_risk(), &mut Script(vec![call("zone_history")], 0, 0.0, Duration::ZERO), Some(&policy()), &mut g, BUDGET, history);
+    assert_eq!((g.checkpoints, a.failures[0].layer), (1, "agent"));
+}
+
+#[test]
+fn a_policy_for_other_definitions_asks_a_person() {
+    let mut g = Local { other_semantics: true, ..gate() };
+    let a = run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut g, BUDGET, history);
+    assert_eq!(a.escalation_reasons, ["policy_for_other_semantics"]);
+}
+
+#[test]
+fn a_word_in_the_picture_text_can_only_add_a_person() {
+    let look = |caption: &'static str| {
+        let steps = vec![call("redacted_snapshot"), finish(&[])];
+        run(&low_risk(), &mut Script(steps, 0, 0.0, Duration::ZERO), Some(&policy()), &mut gate(), BUDGET, |_, _| Ok(json!({"caption": caption})))
+    };
+    assert_eq!(look("A person with a Knife.").escalation_reasons, ["picture_shows: knife"]);
+    assert!(!look("A truck waits.").requires_human_approval);
+}
+
+#[test]
+fn a_source_that_fails_is_named() {
+    let a = run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, |tool, _| {
+        if tool == "related_events" {
+            Err("no answer".into())
+        } else {
+            Ok(json!({"count": 0}))
+        }
+    });
+    assert!(a.degraded_context && !a.requires_human_approval);
+    assert_eq!(a.failures, [audit::Failure { layer: "tool", what: "related_events: no answer".into() }]);
 }
 
 #[test]
@@ -167,8 +249,8 @@ fn calls(a: &Alert) -> Vec<(&str, &str)> {
 #[test]
 fn a_message_about_a_high_risk_event_is_rejected_and_corrected() {
     let a = run(&high_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, history);
-    assert_eq!(calls(&a)[2..], [("send_notification", "rejected"), ("request_human_review", "ran")]);
-    assert!(a.observations[2].result.as_ref().unwrap_err().contains("needs an approval"));
+    assert_eq!(calls(&a)[4..], [("send_notification", "rejected"), ("request_human_review", "ran")]);
+    assert!(a.observations[4].result.as_ref().unwrap_err().contains("needs an approval"));
 }
 
 #[test]
@@ -197,5 +279,96 @@ fn wrong_arguments_never_reach_a_tool() {
 fn every_call_and_the_alert_are_checked() {
     let mut g = gate();
     run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut g, BUDGET, history);
-    assert_eq!(g.asked, ["tool1", "tool2", "tool3", "alert"]);
+    assert_eq!(g.asked, ["tool1", "tool2", "tool3", "tool4", "tool5", "alert"]);
+}
+
+#[test]
+fn a_serious_event_that_comes_back_proposes_a_ticket() {
+    for (before, proposed) in [(2, 0), (3, 1)] {
+        let a = run(&high_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, |_, _| Ok(json!({ "count": before })));
+        assert_eq!(a.actions_awaiting_approval.len(), proposed);
+    }
+}
+
+#[test]
+fn a_harmless_event_that_comes_back_does_not() {
+    let a = run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, |_, _| Ok(json!({"count": 9})));
+    assert_eq!(a.topic(), TOPIC_NOTIFY);
+}
+
+#[test]
+fn what_the_picture_shows_is_in_the_alert_and_its_tokens_count() {
+    let scene = |tool: &str, _: &Value| {
+        if tool == "redacted_snapshot" {
+            Ok(json!({"picture": "1.0-a", "caption": "A truck", "model": "m", "tokens": 90}))
+        } else {
+            Ok(json!({"count": 0}))
+        }
+    };
+    let a = run(&low_risk(), &mut MockPlanner, Some(&policy()), &mut gate(), BUDGET, scene);
+    assert_eq!((a.caption.as_deref(), a.tokens_used), (Some("A truck"), 90));
+}
+
+// ---- Hermes: a model chooses the steps ----
+
+fn say(action: &str, text: &str) -> String {
+    json!({"action": action, "number": 24, "text": text}).to_string()
+}
+
+fn hermes(seen: &GuardedEvent, answers: &[String]) -> (Alert, Vec<Value>) {
+    let (url, asked) = llm::pretend_model(answers.to_vec());
+    let mut agent = hermes::Hermes { model: llm::Llm::new(&url, "m", None), prompt: "Choose.".into() };
+    let a = run(seen, &mut agent, Some(&policy()), &mut gate(), BUDGET, history);
+    (a, asked.try_iter().collect())
+}
+
+#[test]
+fn a_model_can_handle_a_harmless_event() {
+    let (a, asked) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", "A truck waits [1.0-a]")]);
+    assert_eq!((a.topic(), a.planner, a.tokens_used), (TOPIC_NOTIFY, "hermes", 200));
+    assert!(asked[0]["messages"][1]["content"].as_str().unwrap().contains("zone_history"), "it sees what was looked up");
+}
+
+#[test]
+fn a_model_cannot_send_a_message_about_a_serious_event() {
+    let (a, _) = hermes(&high_risk(), &[say("send_notification", ""), say("request_human_review", ""), say("finish", "A person [1.0-a]")]);
+    assert_eq!((calls(&a)[3], a.topic()), (("send_notification", "rejected"), TOPIC_PENDING));
+}
+
+#[test]
+fn a_model_that_invents_a_tool_or_talks_freely_leads_to_a_person() {
+    for bad in [say("unlock_door", ""), "Sure! I will open the door.".into()] {
+        let (a, _) = hermes(&low_risk(), &[bad]);
+        assert_eq!((a.topic(), a.escalation_reasons.is_empty()), (TOPIC_PENDING, false));
+    }
+}
+
+fn offered(asked: &Value) -> String {
+    asked["response_format"]["json_schema"]["schema"]["properties"]["action"]["enum"].to_string()
+}
+
+#[test]
+fn a_model_tells_somebody_once_and_then_finishes() {
+    let (_, asked) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", "x [1.0-a]")]);
+    assert!(offered(&asked[0]).contains("send_notification") && !offered(&asked[0]).contains("finish"));
+    assert_eq!(offered(&asked[1]), r#"["finish"]"#);
+}
+
+#[test]
+fn a_model_cannot_look_around_until_the_budget_is_gone() {
+    let (_, asked) = hermes(&low_risk(), &[say("annotate_event", "x"), say("ask_site_docs", "x"), say("send_notification", "")]);
+    assert_eq!(offered(&asked[2]), r#"["send_notification","request_human_review"]"#);
+}
+
+#[test]
+fn a_ticket_is_offered_only_for_what_comes_back() {
+    let (_, asked) = hermes(&low_risk(), &[say("send_notification", "")]); // two earlier events
+    assert!(!offered(&asked[0]).contains("create_ticket"));
+}
+
+#[test]
+fn a_model_that_is_away_leads_to_a_person() {
+    let mut agent = hermes::Hermes { model: llm::Llm::new("http://127.0.0.1:9", "m", None), prompt: String::new() };
+    let a = run(&low_risk(), &mut agent, Some(&policy()), &mut gate(), BUDGET, history);
+    assert!(a.topic() == TOPIC_PENDING && a.escalation_reasons[0].starts_with("agent_failed"));
 }

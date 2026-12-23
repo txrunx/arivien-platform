@@ -18,7 +18,7 @@ RUN apt-get update \
  && install -d -o arivien -g arivien -m 0750 /data /index
 COPY --from=build /out/ /usr/local/bin/
 USER arivien
-ARG VERSION=0.4.0
+ARG VERSION=0.5.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-rag" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 # The indexer uses the same image and has its own healthcheck in docker-compose.yml.

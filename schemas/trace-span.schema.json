@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TraceSpan",
+  "description": "One finished piece of work, as OTLP over JSON. All services use the trace id of the event. Code: event_store::telemetry.",
+  "type": "object",
+  "required": [
+    "traceId",
+    "spanId",
+    "parentSpanId",
+    "name",
+    "kind",
+    "startTimeUnixNano",
+    "endTimeUnixNano",
+    "attributes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "traceId": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 32
+    },
+    "spanId": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 16
+    },
+    "parentSpanId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "integer"
+    },
+    "startTimeUnixNano": {
+      "type": "string"
+    },
+    "endTimeUnixNano": {
+      "type": "string"
+    },
+    "attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

@@ -99,11 +99,21 @@ fn when(w: &mut Words, now: f64, tz: Tz) -> When {
 
     // The longest phrases first
     for (phrase, r) in [
-        ("yesterday morning", hours(yesterday, 5.0, 12.0)), ("yesterday afternoon", hours(yesterday, 12.0, 18.0)), ("yesterday evening", hours(yesterday, 17.0, 24.0)),
-        ("yesterday night", hours(yesterday, 18.0, 30.0)), ("this morning", hours(today, 5.0, 12.0)), ("this afternoon", hours(today, 12.0, 18.0)),
-        ("this evening", hours(today, 17.0, 24.0)), ("last night", hours(yesterday, 18.0, 30.0)), ("tonight", hours(today, 18.0, 30.0)),
-        ("this week", (midnight(monday, tz), midnight(monday + Days::new(7), tz))), ("last week", (midnight(monday - Days::new(7), tz), midnight(monday, tz))),
-        ("yesterday", day(yesterday)), ("today", day(today)), ("last hour", (now - 3600.0, now)), ("past hour", (now - 3600.0, now)),
+        ("yesterday morning", hours(yesterday, 5.0, 12.0)),
+        ("yesterday afternoon", hours(yesterday, 12.0, 18.0)),
+        ("yesterday evening", hours(yesterday, 17.0, 24.0)),
+        ("yesterday night", hours(yesterday, 18.0, 30.0)),
+        ("this morning", hours(today, 5.0, 12.0)),
+        ("this afternoon", hours(today, 12.0, 18.0)),
+        ("this evening", hours(today, 17.0, 24.0)),
+        ("last night", hours(yesterday, 18.0, 30.0)),
+        ("tonight", hours(today, 18.0, 30.0)),
+        ("this week", (midnight(monday, tz), midnight(monday + Days::new(7), tz))),
+        ("last week", (midnight(monday - Days::new(7), tz), midnight(monday, tz))),
+        ("yesterday", day(yesterday)),
+        ("today", day(today)),
+        ("last hour", (now - 3600.0, now)),
+        ("past hour", (now - 3600.0, now)),
     ] {
         if range.is_none() && w.take(phrase).is_some() {
             range = Some(r);
@@ -181,7 +191,11 @@ fn when(w: &mut Words, now: f64, tz: Tz) -> When {
 pub fn within(t: f64, (from, to): (u32, u32), tz: Tz) -> bool {
     let at = local(t, tz);
     let m = at.hour() * 60 + at.minute();
-    if from < to { m >= from && m < to } else { m >= from || m < to }
+    if from < to {
+        m >= from && m < to
+    } else {
+        m >= from || m < to
+    }
 }
 
 impl Question {
@@ -200,10 +214,13 @@ impl Question {
         // Another site: "at site berlin", "the berlin site"
         for i in 0..w.all.len() {
             let ours = ["the", "this", "our", "my", "whole", "entire", "on", "of", "at", "in", "from", ""];
-            let name = |k: usize| Some(w.get(k).to_string()).filter(|n| !n.is_empty() && !ours.contains(&n.as_str()) && !is_stop(n) && n.parse::<Weekday>().is_err());
+            let name =
+                |k: usize| Some(w.get(k).to_string()).filter(|n| !n.is_empty() && !ours.contains(&n.as_str()) && !is_stop(n) && n.parse::<Weekday>().is_err());
             if matches!(w.get(i), "site" | "branch") {
                 let (after, before) = (name(i + 1), i.checked_sub(1).and_then(name));
-                let after = after.filter(|a| i > 0 && matches!(w.get(i - 1), "at" | "from" | "in" | "of" | "to" | "for") && !["yesterday", "today", "tonight"].contains(&a.as_str()));
+                let after = after.filter(|a| {
+                    i > 0 && matches!(w.get(i - 1), "at" | "from" | "in" | "of" | "to" | "for") && !["yesterday", "today", "tonight"].contains(&a.as_str())
+                });
                 let at = if after.is_some() { i } else { i.saturating_sub(1) };
                 if let Some(site) = after.or(before) {
                     q.site = Some(site);
@@ -224,7 +241,10 @@ impl Question {
         for (zone, _) in s.zones() {
             let name = plain(&zone.replace('_', " "));
             // "after hours" is a zone and a time. The word "zone" behind it decides.
-            let hit = w.take(&format!("{name} zone")).or_else(|| w.take(&format!("{name} area"))).or_else(|| s.glossary.resolve(&name).is_none().then(|| w.take(&name)).flatten());
+            let hit = w
+                .take(&format!("{name} zone"))
+                .or_else(|| w.take(&format!("{name} area")))
+                .or_else(|| s.glossary.resolve(&name).is_none().then(|| w.take(&name)).flatten());
             if hit.is_some() {
                 zones.insert(zone.into());
             }

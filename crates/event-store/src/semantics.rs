@@ -79,6 +79,8 @@ struct Thresholds {
     min_score: f64,
     #[serde(default)]
     min_score_by_event: BTreeMap<EventType, f64>,
+    #[serde(default)]
+    cooldown_s: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -158,7 +160,7 @@ impl Semantics {
             return Err("thresholds.yaml: scores must be between 0 and 1".into());
         }
         let positive = |v: f64| v.is_finite() && v >= 0.0;
-        if !positive(t.min_duration_s) || !self.events.rules.iter().filter_map(|r| r.min_duration_s).all(positive) {
+        if !positive(t.min_duration_s) || !positive(t.cooldown_s) || !self.events.rules.iter().filter_map(|r| r.min_duration_s).all(positive) {
             return Err("durations must be 0 or more".into());
         }
         Ok(())
@@ -203,6 +205,11 @@ impl Semantics {
         *self.thresholds.min_score_by_event.get(&t).unwrap_or(&self.thresholds.min_score)
     }
 
+    /// One alert of a kind for each place in this time. 0 = every event on its own.
+    pub fn cooldown(&self) -> f64 {
+        self.thresholds.cooldown_s
+    }
+
     pub fn min_duration(&self, t: EventType) -> f64 {
         self.events.rules.iter().find(|r| r.event_type == t).and_then(|r| r.min_duration_s).unwrap_or(self.thresholds.min_duration_s)
     }
@@ -215,7 +222,8 @@ impl Semantics {
         for r in self.events.rules.iter().filter(|r| r.labels.iter().any(means)) {
             let hit = zones.iter().find(|z| self.zones.zones.get(*z).is_some_and(|z| r.zone_classes.contains(&z.class) && !self.is_open(z, at)));
             let Some(zone) = hit else { continue };
-            let m = Match { event_type: r.event_type, zone: Some(zone.clone()), reached: duration_s >= r.min_duration_s.unwrap_or(self.thresholds.min_duration_s) };
+            let m =
+                Match { event_type: r.event_type, zone: Some(zone.clone()), reached: duration_s >= r.min_duration_s.unwrap_or(self.thresholds.min_duration_s) };
             if m.reached {
                 return m;
             }
@@ -256,8 +264,8 @@ mod tests {
 
     #[test]
     fn a_new_version_stamp_is_reported() {
-        let dir = copy_with("thresholds.yaml", "thresholds-1.0.0", "thresholds-1.1.0");
-        assert!(Semantics::load(dir.path()).unwrap().version().contains("thresholds-1.1.0"));
+        let dir = copy_with("thresholds.yaml", "thresholds-1.1.0", "thresholds-1.2.0");
+        assert!(Semantics::load(dir.path()).unwrap().version().contains("thresholds-1.2.0"));
     }
 
     #[test]
@@ -291,7 +299,8 @@ mod tests {
         let kind = |t: &str| s.classify("person", &["shop_floor".into()], 6.0, at(t)).event_type;
         assert_eq!(kind("2026-12-22T14:00:00+05:30"), EventType::PersonPresence); // Tuesday
         assert_eq!(kind("2026-12-22T21:00:00+05:30"), EventType::UnauthorizedPresence);
-        assert_eq!(kind("2026-12-20T14:00:00+05:30"), EventType::UnauthorizedPresence); // Sunday
+        assert_eq!(kind("2026-12-20T14:00:00+05:30"), EventType::UnauthorizedPresence);
+        // Sunday
     }
 
     #[test]

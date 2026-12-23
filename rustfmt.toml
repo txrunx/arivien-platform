@@ -1,0 +1,3 @@
+# Long lines and compact calls, as this repository has been written from the start.
+max_width = 160
+use_small_heuristics = "Max"

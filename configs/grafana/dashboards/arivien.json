@@ -1,180 +1,414 @@
 {
- "uid": "arivien",
- "title": "Arivien",
- "schemaVersion": 41,
- "refresh": "30s",
- "time": {
-  "from": "now-24h",
-  "to": "now"
- },
- "panels": [
-  {
-   "id": 1,
-   "title": "Services that answer",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 6,
-    "h": 8
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum(up{job=\"arivien\"})",
-     "legendFormat": "of 5"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
-    },
-    "overrides": []
-   }
+  "uid": "arivien",
+  "title": "Arivien",
+  "schemaVersion": 41,
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
   },
-  {
-   "id": 2,
-   "title": "Waiting for a person, last 24 hours",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 6,
-    "y": 0,
-    "w": 6,
-    "h": 8
-   },
-   "targets": [
+  "panels": [
     {
-     "refId": "A",
-     "expr": "sum(increase(arivien_alerts_total{topic=\"pending\"}[24h]))",
-     "legendFormat": "pending"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
+      "id": 1,
+      "title": "Services that answer",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(up{job=\"arivien\"})",
+          "legendFormat": "of 5"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
     },
-    "overrides": []
-   }
-  },
-  {
-   "id": 3,
-   "title": "Held events, last 24 hours",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 0,
-    "w": 6,
-    "h": 8
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum(increase(arivien_decisions_total{decision=\"hold\"}[24h])) or vector(0)",
-     "legendFormat": "held"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
+      "id": 2,
+      "title": "Waiting for a person, last 24 hours",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(arivien_alerts_total{topic=\"pending\"}[24h]))",
+          "legendFormat": "pending"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
     },
-    "overrides": []
-   }
-  },
-  {
-   "id": 4,
-   "title": "Agent budgets used up, last 24 hours",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 18,
-    "y": 0,
-    "w": 6,
-    "h": 8
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum(increase(arivien_budget_exhausted_total[24h])) or vector(0)",
-     "legendFormat": "used up"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
+      "id": 3,
+      "title": "Held events, last 24 hours",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(arivien_decisions_total{decision=\"hold\"}[24h])) or vector(0)",
+          "legendFormat": "held"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
     },
-    "overrides": []
-   }
-  },
-  {
-   "id": 5,
-   "title": "Decisions per hour",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 8,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum by (decision) (increase(arivien_decisions_total[1h]))",
-     "legendFormat": "{{decision}}"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
+      "id": 4,
+      "title": "Agent budgets used up, last 24 hours",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(arivien_budget_exhausted_total[24h])) or vector(0)",
+          "legendFormat": "used up"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
     },
-    "overrides": []
-   }
-  },
-  {
-   "id": 6,
-   "title": "Alerts per hour",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 8,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum by (topic) (increase(arivien_alerts_total[1h]))",
-     "legendFormat": "{{topic}}"
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "min": 0
+      "id": 5,
+      "title": "Decisions per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (decision) (increase(arivien_decisions_total[1h]))",
+          "legendFormat": "{{decision}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
     },
-    "overrides": []
-   }
-  }
- ]
+    {
+      "id": 6,
+      "title": "Alerts per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (topic) (increase(arivien_alerts_total[1h]))",
+          "legendFormat": "{{topic}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Waiting for an answer now",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(human_approval_pending)",
+          "legendFormat": "waiting"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Messages nobody can read, last 24 hours",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 16,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(events_quarantined_total[24h]))",
+          "legendFormat": "quarantined"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "False alarms by people, last 7 days",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(human_interventions_total[7d]))",
+          "legendFormat": "interventions"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "Unusual tool orders, last 24 hours",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 16,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(agent_unusual_order_total[24h]))",
+          "legendFormat": "runs"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Tool calls per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (risk_level) (increase(tool_invocations_total[1h]))",
+          "legendFormat": "{{risk_level}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(policy_denials_total[1h]))",
+          "legendFormat": "denied"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Which layer failed, per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (layer) (increase(agent_failures_total[1h]))",
+          "legendFormat": "{{layer}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "Time to describe a picture, 95 percent, ms",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vlm_latency_ms_bucket[15m])))",
+          "legendFormat": "vision model"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "Questions per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route) (increase(rag_queries_total[1h]))",
+          "legendFormat": "{{route}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(rag_abstain_total[1h]))",
+          "legendFormat": "not answered"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    }
+  ]
 }

@@ -1,34 +1,81 @@
 # Test results
 
-Version 0.4.0, run on 23 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
-Compose 2.40.3 and Rust 1.100.1. Every line was executed, and the output is copied from that run.
-Lines 5 to 10 ran on a normal Linux disk, from empty volumes, one after the other.
+Version 0.5.0, run on 23 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
+Compose 2.40.3 and Rust 1.100.1. Every line was executed, and the output is copied from those runs.
+Lines 12 to 15 ran before the last changes of this version, all others on the final state.
+Lines 4 to 11 and 16 ran on a separate copy of the repository with its own volumes.
+
+**The images were not built with the Dockerfiles of this version.** That needs a download of packages,
+and this computer had no room for it. The programs were compiled in the same Rust image, without
+network, and copied onto the images of version 0.4. CI must show that the Dockerfiles build.
 
 | No. | What | Key output | Result |
 |---|---|---|---|
-| 1 | `cargo test --workspace` | 88 tests passed, 0 failed | Pass |
-| 2 | golden events, part of line 1 | 18 of 18 cases | Pass |
-| 3 | `make policy-check` | `PASS: 14/14` | Pass |
-| 4 | `docker compose --profile '*' config`, `compose.local.yml`, `compose.cloud-gateway.yml` | no error | Pass |
-| 5 | `make up-core` | 7 images, 12 services started | Pass |
-| 6 | `make health` | `HEALTHY`, 12 of 12 services | Pass |
+| 1 | `cargo test --workspace` | 148 tests passed, 0 failed | Pass |
+| 2 | golden events, part of line 1 | 200 of 200 cases | Pass |
+| 3 | `cargo fmt --all --check` | no difference | Pass |
+| 4 | `make policy-check` | `PASS: 18/18` | Pass |
+| 5 | `docker compose config` with all profiles, `compose.agent.yml`, `compose.webcam.yml` | no error | Pass |
+| 6 | `make health` | `HEALTHY`, 13 of 13 services | Pass |
 | 7 | `make smoke` | `SMOKE TEST PASSED` | Pass |
-| 8 | `make rag-index` | index built: 1 event, 2 summaries, 6 documents | Pass |
-| 9 | `make rag-eval-report` | recall 0.97, citations 1.00, abstention 0.98 | Pass |
-| 10 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 41 checks | Pass |
-| 11 | `make semantics-validate` | `semantics ok` | Pass |
-| 12 | `make shacl-check` | 25 cases, 0 wrong, slowest 0.70 ms, second run 2.86 ms | Pass |
-| 13 | `make backup`, `make restore` | same number of events, alerts, reports and tool calls as before; index built again | Pass |
-| 14 | core + obs | all measured services up, 8 Prometheus rules valid | Pass |
-| 15 | screen in a browser, wide and 375 pixels | alerts, "How this was decided", "Ask" | Pass |
+| 8 | `make rag-eval` | recall 0.97, citations 1.00, abstention 0.98 | Pass |
+| 9 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 61 checks, also on a store with older events | Pass |
+| 10 | `make semantics-validate`, `make shacl-check` | `semantics ok`; 25 cases, 0 wrong, slowest 0.34 ms | Pass |
+| 11 | backup and restore with `scripts/backup.sh` | 33 events, 18 alerts and 102 tool calls before and after | Pass |
+| 12 | Frigate 0.18.4 with a moving public photo | 2 people found, 2 alerts, each with a blurred picture | Pass |
+| 13 | a local language model chooses the steps | 3 events, see below | Pass, with limits |
+| 14 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
+| 15 | approval screen in a browser, 420 pixels wide | blurred picture, button for the clear one, other cameras, ticket | Pass |
+| 16 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid, new measurements there | Pass |
 
-Coverage ledger: of 84 capabilities 63 `implemented`, 7 `partial`, 5 `seam_only`,
-9 `not_started`. See [docs/00-coverage.md](docs/00-coverage.md).
+The states of all capabilities are counted in [docs/00-coverage.md](docs/00-coverage.md).
+
+## Blurred pictures
+
+Measured with public photos (COCO val2017), a face finder (YuNet, limit 0.6) and a face
+comparison (SFace, the same person from 0.363). Neither is part of this repository.
+
+| Measured | Clear | Blurred |
+|---|---|---|
+| Faces found in 42 photos with faces, 158 blurred versions | 154 | **0** |
+| Same person recognised at the known place of the face, 119 faces | - | **0**, highest 0.33, middle 0.18 |
+| Photo that went through Frigate (line 12) | 2 | **0** |
+
+How fine may the squares on a body be? 61 people seen from head to foot:
+
+| Squares on the height of the body | Pictures with a face | Recognised | Highest |
+|---|---|---|---|
+| **30 (built)** | **0** | **0** | - |
+| 60 | 5 | 0 | 0.30 |
+| 90 | 6 | 0 | 0.31 |
+| no blur on the body, head hidden | 11 | 10 | 1.00 |
+
+This says nothing about people who know somebody by clothes or posture, about better face software,
+or about the cameras of a customer. Number plates were looked at by eye only.
+
+## Language and vision model
+
+MiniCPM-V 4.7 with 1 billion parameters, in llama.cpp on the graphics card of a laptop. It took the
+place of the agent (`PLANNER=hermes`). **A model of the Hermes family was not tried.**
+
+| Event | Steps | Tokens | Went to | Summary of the model |
+|---|---|---|---|---|
+| Truck at the dock, 45 s | 7 | 3434 | information | "A truck is present in the loading dock at 45 seconds." |
+| Person at the entrance, 150 s | 7 | 3030 | a person, asked by the model | "A person is loitering at the entrance for 150 seconds. All events are recorded." |
+| Person in the stock room, 12 s | 7 | 2789 | a person, always | "A person was present in the stock room for 12 seconds. **No other events were recorded.**" |
+
+- The three events took 8 seconds together. One question took 0.6 to 1.9 seconds.
+- The sentence in bold is wrong: the store had 6 earlier events. It also forgot to name its event,
+  which the harness noticed. The rest of a sentence is not checked by anything.
+- Before the last change it ran out of steps in one of three events. Now it may look twice at most.
+- When the model was not running, all three events went to a person.
+- **Pictures:** for 7 blurred photos of people it said "not clear enough" or "no people", or it
+  invented a bag for nearly everyone when the question named a person. Sentences of the first kind
+  are now dropped, and the descriptions are off.
 
 ## make health
 
 ```text
-sh scripts/health.sh
 arivien-console running healthy
 arivien-guardrails running healthy
 arivien-harness running healthy
@@ -36,18 +83,19 @@ arivien-normalizer running healthy
 arivien-notifier running healthy
 arivien-rag running healthy
 arivien-rag-indexer running healthy
+arivien-redactor running healthy
 arivien-semantic-validator running healthy
 arivien-store running healthy
 caddy running healthy
 mosquitto running healthy
 opa running healthy
 HEALTHY
-seconds: 7
 ```
 
 ## make acceptance
 
 ```text
+PASS  an event at another camera is stored
 PASS  a dog is suppressed, and the decision is stored
 PASS  a weak score is suppressed
 PASS  the shapes refuse it too, and name the reason
@@ -58,11 +106,23 @@ PASS  the trace leads from the word to the class, the graph, the checks and the 
 PASS  one event cannot be authorized and unauthorized
 PASS  a camera in a zone is in the site of the zone
 PASS  the broker lets only the normalizer read frigate/events
+PASS  the agent looks at the blurred picture, and the alert says what a model saw
+PASS  the blurred picture is kept
+PASS  the event at another camera is found
 PASS  OPA answers questions
 PASS  nobody can change a rule in OPA
+PASS  OPA knows the versions these rules were written for
+PASS  too short to judge: abstain
+PASS  a second alert at the same place within 30 s is one alert
+PASS  a message nobody can read is kept with its reason
+PASS  and counted
+PASS  the measurements of the design are there
+PASS  the screen shows the blurred picture
+PASS  and not without a login
 PASS  a question is answered with the event as its source
 PASS  and with the way that was used
 PASS  a question about the rules is answered from the documents
+PASS  what the picture showed can be found too
 PASS  what is not known is not invented
 PASS  and it is counted
 PASS  another site is refused
@@ -76,6 +136,7 @@ PASS  rule check down: the event is held
 PASS  OPA down: no tool runs, and a person decides about a harmless event
 PASS  OPA down: a question is refused
 PASS  a budget of one step escalates a harmless event
+PASS  the alert says which layer failed
 PASS  one trace id leads from event to decision to alert
 PASS  no raw camera message in the shared store
 PASS  the phone gets the alert
@@ -89,8 +150,13 @@ PASS  only once
 PASS  the answer is stored with the name from the login
 PASS  the signature is valid
 PASS  a changed answer is found
+PASS  an event that comes back proposes a ticket, and nothing runs yet
+PASS  the approval opens the ticket
+PASS  the ticket names the person who approved it
+PASS  the cloud gets the alert over mTLS
+PASS  the log holds the fingerprint of exactly what left
+PASS  without place, camera and picture text
 ACCEPTANCE TEST PASSED
-seconds: 70
 ```
 
 ## make shacl-check
@@ -121,8 +187,7 @@ camera hangs in two zones                    refused       ok
 transitive: camera in a zone of the site     conforms      ok
 separate zones overlap                       refused       ok
 a camera is not a zone                       refused       ok
-25 cases, 0 wrong, 7 shapes, slowest 0.70 ms, mean 0.35 ms
-shacl-check exit 0
+25 cases, 0 wrong, 7 shapes, slowest 0.34 ms, mean 0.14 ms
 ```
 
 ## make rag-eval
@@ -188,84 +253,29 @@ without self_correction            0.82      0.99  0.80      1.00     1.00      
 
 limits: recall 0.9, precision 0.9, citations 1, faithful 1, abstention 0.95
 RAG EVALUATION PASSED
-seconds: 1
-```
-
-## What was stored, and the metrics afterwards
-
-Services that the test restarts begin to count again, so the metrics are lower than the tables.
-
-```text
-┌────────┬───────────┬────────┬───────────────┬─────────┬────────────┐
-│ events │ decisions │ alerts │ shacl_reports │ refused │ tool_calls │
-├────────┼───────────┼────────┼───────────────┼─────────┼────────────┤
-│ 9      │ 9         │ 6      │ 33            │ 4       │ 19         │
-└────────┴───────────┴────────┴───────────────┴─────────┴────────────┘
-┌──────────┬───┐
-│ decision │ n │
-├──────────┼───┤
-│ hold     │ 1 │
-│ pass     │ 6 │
-│ suppress │ 2 │
-└──────────┴───┘
-┌──────────────────────┬──────────┬───┐
-│         tool         │ outcome  │ n │
-├──────────────────────┼──────────┼───┤
-│ request_human_review │ ran      │ 3 │
-│ search_events        │ denied   │ 1 │
-│ search_events        │ ran      │ 4 │
-│ send_notification    │ denied   │ 1 │
-│ send_notification    │ ran      │ 1 │
-│ send_notification    │ rejected │ 3 │
-│ zone_history         │ denied   │ 1 │
-│ zone_history         │ ran      │ 5 │
-└──────────────────────┴──────────┴───┘
-┌────────────┬───────────┬───┐
-│   route    │ abstained │ n │
-├────────────┼───────────┼───┤
-│ document   │ 0         │ 1 │
-│ refused    │ 1         │ 3 │
-│ structured │ 0         │ 3 │
-│ structured │ 1         │ 4 │
-└────────────┴───────────┴───┘
-rag_abstain_total{reason="nothing_found"} 4
-rag_abstain_total{reason="other_site"} 1
-rag_abstain_total{reason="private"} 1
-rag_abstain_total{reason="scope_unavailable"} 1
-rag_citations_total{kind="document"} 3
-rag_citations_total{kind="event"} 3
-rag_eval_abstention 0.9772727272727273
-rag_eval_citation_accuracy 1
-rag_eval_recall_at_k 0.9696969696969697
-rag_queries_total{route="document"} 1
-rag_queries_total{route="refused"} 3
-rag_queries_total{route="structured"} 7
-rag_rerank_latency_ms_count 1
-rag_rerank_latency_ms_sum 0.229404
-rag_retrieval_latency_ms_count 8
-rag_retrieval_latency_ms_sum 1.508646
-shacl_validation_latency_ms_count 14
-shacl_validation_latency_ms_sum 4.827601
-shacl_validations_total{conforms="false"} 1
-shacl_validations_total{conforms="true"} 13
-rag_index_lag_seconds 0.007202625274658203
-docker compose --profile core exec -T arivien-console /usr/local/bin/arivien-console --audit
-0 answers, 0 changed afterwards
 ```
 
 ## Not tested
 
-- **Real cameras and Frigate itself.** All messages came from `mock-camera`.
+- **The Dockerfiles of this version**, see above, and `cargo clippy` and `cargo audit`, which are not installed
+  here. CI runs all three, and each of them blocks. **CI has not run for this version yet.** The one finding
+  of the last audit, RUSTSEC-2026-0459, is closed by SQLite 3.55 according to the advisory.
+- A network camera and a customer site. Line 12 used a photo. The webcam was tried with version 0.4.
+- A Hermes model, a larger vision model, any trained embedding model.
+- A real cloud. The pretend one runs on the same computer. The Terraform files were not run.
+- The new panels of the dashboard and the two new lines on the approval screen were not looked at in a browser.
 - A real phone. The messages went to `phone-stub`, which answers like ntfy.
-- Hermes, MiniCPM-V, any language model, any trained embedding model: not part of v0.4.
-- The cloud: only the gate has tests. The Terraform files were not run.
-- `cargo clippy`, `cargo fmt` and `cargo audit` were not available here. CI runs clippy and, without
-  blocking, the audit. **CI has not run for this version yet.**
 - Questions from people who do not know the system. All 44 were written by the developers.
 - Speed with many cameras or more than 100,000 events, and running for days.
 
 ## Found and fixed during the run
 
-- The metrics server read only the first piece of a request, so some readers got no answer.
-- Two services built the same image. The next start replaced one of them and its counters.
-- The notice about events that could not be judged used a technical word.
+- SQLite 3.46 had a known hole. It is now 3.55.
+- The same person, lost and found again by the camera, caused two alerts. Now there is one in 30 seconds.
+- A message that nobody could read was only counted. Now it is kept with its reason.
+- An approval was valid for ever. Now it opens a ticket for one day only.
+- The approval screen showed the clear photo of Frigate. Now it shows the blurred one first.
+- Of several entries with the same words, an old one could push out the newest. Now the newest comes first.
+- The small model went on looking after it had asked a person, until its steps were used up.
+- The list of other cameras could fill the screen. Now it shows three.
+- The acceptance test could fail when the reminder came before it had looked for the alert.
