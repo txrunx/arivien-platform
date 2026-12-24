@@ -203,7 +203,7 @@ pub fn import(base: &Path, frigate: &Path) -> Result<Settings, String> {
             let seconds = known["min_duration_s"][event].as_f64().or(rule).or(thresholds["min_duration_s"].as_f64()).unwrap_or(5.0).max(5.0);
             let open = texts(&known["open"]);
             let hours = if open.is_empty() { When::Always } else { When::Own };
-            Some(Area { id: zone.clone(), name: title(zone), kind, points: numbers.chunks_exact(2).map(|p| [p[0], p[1]]).collect(), hours, open, seconds })
+            Some(Area { id: zone.clone(), name: title(zone), kind, points: numbers.as_chunks::<2>().0.to_vec(), hours, open, seconds })
         });
         s.cameras.push(Camera {
             id: id.clone(),
