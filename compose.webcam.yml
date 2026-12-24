@@ -1,8 +1,8 @@
-# Frigate with the webcam of this PC, for tests. First: python scripts/webcam.py
+# The webcam of this PC as a camera, for tests. First: python scripts/webcam.py
 #   docker compose -f docker-compose.yml -f compose.webcam.yml --profile core --profile frigate up -d
 services:
   frigate:
     extra_hosts: ["webcam:host-gateway"]
-    volumes: ["./configs/frigate/webcam.yml:/config/config.yml:ro"]
-  caddy:
-    environment: { CAMERAS: webcam }
+  arivien-settings:
+    environment: { WEBCAM: "on" }      # offers it under "Add a camera"
+    volumes: ["./configs/frigate/webcam.yml:/base/frigate/config.yml:ro"]

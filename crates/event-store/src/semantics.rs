@@ -25,6 +25,24 @@ struct Zone {
     /// "mon-sat 09:00-21:00". In these hours the zone is open and no rule applies.
     #[serde(default)]
     open: Vec<Hours>,
+    /// Another time than the one of the rule, for this zone only.
+    #[serde(default)]
+    min_duration_s: BTreeMap<EventType, f64>,
+    /// false = what happens here is stored and counted, and nobody gets an alert.
+    #[serde(default = "yes")]
+    alert: bool,
+    /// Part of the picture that it covers, 0 to 1. Of two zones that lie over each other the
+    /// smaller one says more about the place.
+    #[serde(default = "whole")]
+    size: f64,
+}
+
+fn whole() -> f64 {
+    1.0
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -58,6 +76,18 @@ impl TryFrom<String> for Hours {
         let time = |t: &str| NaiveTime::parse_from_str(t, "%H:%M").map_err(|_| bad());
         Ok(Self { days, from: time(from)?, to: time(to)? })
     }
+}
+
+pub type Moment = chrono::DateTime<chrono::FixedOffset>;
+
+/// "mon-sat 09:00-21:00"
+pub fn good_hours(text: &str) -> Result<(), String> {
+    Hours::try_from(text.to_string()).map(|_| ())
+}
+
+/// "2026-12-25"
+pub fn good_day(text: &str) -> bool {
+    text.parse::<NaiveDate>().is_ok()
 }
 
 impl Hours {
@@ -122,7 +152,8 @@ impl Semantics {
             let text = std::fs::read_to_string(dir.join(file)).map_err(|e| format!("{file}: {e}"))?;
             serde_yaml::from_str(&text).map_err(|e| format!("{file}: {e}"))
         }
-        let dir = dir.as_ref();
+        // Follows the link "current" once, so that all files are from the same settings.
+        let dir = &dir.as_ref().canonicalize().map_err(|e| format!("{}: {e}", dir.as_ref().display()))?;
         let mut s = Self {
             zones: read(dir, "zones.yaml")?,
             thresholds: read(dir, "thresholds.yaml")?,
@@ -160,7 +191,11 @@ impl Semantics {
             return Err("thresholds.yaml: scores must be between 0 and 1".into());
         }
         let positive = |v: f64| v.is_finite() && v >= 0.0;
-        if !positive(t.min_duration_s) || !positive(t.cooldown_s) || !self.events.rules.iter().filter_map(|r| r.min_duration_s).all(positive) {
+        if !positive(t.min_duration_s)
+            || !positive(t.cooldown_s)
+            || !self.events.rules.iter().filter_map(|r| r.min_duration_s).all(positive)
+            || !self.zones.zones.values().flat_map(|z| z.min_duration_s.values().copied()).all(positive)
+        {
             return Err("durations must be 0 or more".into());
         }
         Ok(())
@@ -210,8 +245,15 @@ impl Semantics {
         self.thresholds.cooldown_s
     }
 
-    pub fn min_duration(&self, t: EventType) -> f64 {
-        self.events.rules.iter().find(|r| r.event_type == t).and_then(|r| r.min_duration_s).unwrap_or(self.thresholds.min_duration_s)
+    pub fn min_duration(&self, t: EventType, zone: Option<&str>) -> f64 {
+        let rule = self.events.rules.iter().find(|r| r.event_type == t).and_then(|r| r.min_duration_s);
+        let here = zone.and_then(|z| self.zones.zones.get(z)).and_then(|z| z.min_duration_s.get(&t).copied());
+        here.or(rule).unwrap_or(self.thresholds.min_duration_s)
+    }
+
+    /// Does anybody want to hear about this place, or is it only counted?
+    pub fn alerts_wanted(&self, zone: &str) -> bool {
+        self.zones.zones.get(zone).is_none_or(|z| z.alert)
     }
 
     /// `at` is the moment of the look, for the opening hours.
@@ -220,10 +262,14 @@ impl Semantics {
         let means = |word: &String| concept.zip(self.glossary.resolve(word)).is_some_and(|(c, wanted)| self.glossary.is_a(c, wanted));
         let mut waiting = None;
         for r in self.events.rules.iter().filter(|r| r.labels.iter().any(means)) {
-            let hit = zones.iter().find(|z| self.zones.zones.get(*z).is_some_and(|z| r.zone_classes.contains(&z.class) && !self.is_open(z, at)));
-            let Some(zone) = hit else { continue };
-            let m =
-                Match { event_type: r.event_type, zone: Some(zone.clone()), reached: duration_s >= r.min_duration_s.unwrap_or(self.thresholds.min_duration_s) };
+            let known = zones.iter().filter_map(|name| Some((name, self.zones.zones.get(name)?)));
+            let hits = known.filter(|(_, z)| r.zone_classes.contains(&z.class) && !self.is_open(z, at));
+            let reached = |name: &str| duration_s >= self.min_duration(r.event_type, Some(name));
+            // One that already counts, then one that alerts, then the smallest.
+            let order = |(name, z): &(&String, &Zone)| (!reached(name), !z.alert, z.size);
+            let best = hits.min_by(|a, b| order(a).partial_cmp(&order(b)).unwrap_or(std::cmp::Ordering::Equal));
+            let Some((zone, _)) = best else { continue };
+            let m = Match { event_type: r.event_type, zone: Some(zone.clone()), reached: reached(zone) };
             if m.reached {
                 return m;
             }
@@ -246,6 +292,20 @@ impl Semantics {
     }
 }
 
+/// Ends this service when the settings page puts other settings in place. Docker starts it
+/// again with the new ones, so no service runs with a mixture of old and new.
+pub fn restart_on_change(service: &'static str, dir: String) {
+    let place = move || std::fs::canonicalize(&dir).ok();
+    let started_with = place();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if place().is_some_and(|p| Some(p) != started_with) {
+            crate::telemetry::log(service, "info", "new settings, starting again", serde_json::json!({}));
+            std::process::exit(0);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +323,38 @@ mod tests {
     }
 
     #[test]
+    fn a_zone_can_have_its_own_time_and_can_be_counted_only() {
+        let dir = copy_with(
+            "zones.yaml",
+            "stock_room: { class: restricted }",
+            "stock_room: { class: restricted, alert: false, min_duration_s: { unauthorized_presence: 20 } }",
+        );
+        let s = Semantics::load(dir.path()).unwrap();
+        let reached = |zone: &str| s.classify("person", &[zone.into()], 10.0, 0.0).reached;
+        assert!(reached("after_hours") && !reached("stock_room"));
+        assert_eq!(s.min_duration(EventType::UnauthorizedPresence, Some("stock_room")), 20.0);
+        assert!(s.alerts_wanted("after_hours") && !s.alerts_wanted("stock_room"));
+    }
+
+    #[test]
+    fn an_area_that_reports_tells_people_and_vehicles_apart() {
+        let s = Semantics::load(DIR).unwrap();
+        let kind = |label: &str| s.classify(label, &["parking".into()], 6.0, 0.0).event_type;
+        assert_eq!((kind("person"), kind("truck"), kind("motorcycle")), (EventType::PersonEntered, EventType::VehicleEntered, EventType::VehicleEntered));
+        // A closed area that the same person stands in counts first.
+        assert_eq!(s.classify("person", &["parking".into(), "after_hours".into()], 6.0, 0.0).event_type, EventType::UnauthorizedPresence);
+    }
+
+    #[test]
+    fn of_two_areas_over_each_other_the_smaller_one_is_named() {
+        let dir = copy_with("zones.yaml", "stock_room: { class: restricted", "stock_room: { size: 0.2, class: restricted");
+        let s = Semantics::load(dir.path()).unwrap();
+        let both = ["after_hours".into(), "stock_room".into()];
+        assert_eq!(s.classify("person", &both, 9.0, 0.0).zone.as_deref(), Some("stock_room"));
+        assert_eq!(s.classify("person", &both[..1], 9.0, 0.0).zone.as_deref(), Some("after_hours"));
+    }
+
+    #[test]
     fn a_new_version_stamp_is_reported() {
         let dir = copy_with("thresholds.yaml", "thresholds-1.1.0", "thresholds-1.2.0");
         assert!(Semantics::load(dir.path()).unwrap().version().contains("thresholds-1.2.0"));
@@ -274,7 +366,7 @@ mod tests {
             ("thresholds.yaml", "min_score: 0.60", "min_score: 60"),
             ("thresholds.yaml", "min_score: 0.60", "min_scor: 0.60"),
             ("events.yaml", "[restricted]", "[restrictd]"),
-            ("zones.yaml", "zones-1.1.0", ""),
+            ("zones.yaml", "zones-1.2.0", ""),
             ("zones.yaml", "mon-sat 09:00", "mon-sat 9 o'clock"),
             ("zones.yaml", "Asia/Kolkata", "Asia/Kolkatta"),
             ("events.yaml", "[vehicle]", "[vehicel]"),

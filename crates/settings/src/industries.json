@@ -1,0 +1,51 @@
+[
+  {"id": "mall", "name": "Shopping mall or shop", "hint": "Entrances, staff areas, cash counter, parking", "hours": ["mon-sun 10:00-22:00"], "areas": [
+    {"name": "Entrance", "kind": "counted", "seconds": 5, "why": "Counts who comes in. People who only walk past outside the area do not count."},
+    {"name": "Staff only", "kind": "closed", "seconds": 5, "why": "An alert when a customer goes into a staff area."},
+    {"name": "Cash counter", "kind": "closed", "hours": "site", "seconds": 8, "why": "An alert when somebody is at the counter after closing time."},
+    {"name": "Expensive goods", "kind": "valuable", "seconds": 45, "why": "Asks you to look when somebody stays there for a long time."},
+    {"name": "Reserved parking", "kind": "watched", "seconds": 5, "why": "Tells you when a vehicle comes into the reserved part."},
+    {"name": "Loading bay", "kind": "loading", "seconds": 300, "why": "Tells you when a truck waits too long."}]},
+  {"id": "pharma", "name": "Pharma plant", "hint": "Clean rooms, compounding, narcotics store, dispatch", "hours": ["mon-sat 08:00-20:00"], "areas": [
+    {"name": "Compounding room", "kind": "closed", "hours": "site", "seconds": 5, "why": "Nobody may be in the room outside the shift."},
+    {"name": "Narcotics store", "kind": "closed", "seconds": 5, "why": "Every entry needs an answer from a person, day and night."},
+    {"name": "Clean room door", "kind": "watched", "seconds": 5, "why": "Tells you who goes in. It cannot check clothing."},
+    {"name": "Filling line", "kind": "counted", "seconds": 5, "why": "Counts how often people are at the line."},
+    {"name": "Finished goods", "kind": "valuable", "seconds": 60, "why": "Asks you to look when somebody stays at the finished goods."},
+    {"name": "Dispatch bay", "kind": "loading", "seconds": 600, "why": "Tells you when a truck waits too long."}]},
+  {"id": "factory", "name": "Factory", "hint": "Machine zones, safety lines, production sections, forklifts", "hours": ["mon-sat 06:00-22:00"], "areas": [
+    {"name": "Machine zone", "kind": "closed", "seconds": 5, "why": "An alert when a person goes into a dangerous area. It does not know whether the machine runs."},
+    {"name": "Safety line", "kind": "closed", "seconds": 5, "why": "Draw the area behind the line. An alert when somebody crosses it."},
+    {"name": "Production section", "kind": "counted", "seconds": 5, "why": "Shows in the reports when people were in this section."},
+    {"name": "Vehicle lane", "kind": "watched", "seconds": 5, "why": "Tells you about vehicles. Forklifts need a detection model that knows them."},
+    {"name": "Tool store", "kind": "closed", "hours": "site", "seconds": 5, "why": "Nobody may be here outside the shift."},
+    {"name": "Goods in", "kind": "loading", "seconds": 600, "why": "Tells you when a truck waits too long."}]},
+  {"id": "warehouse", "name": "Warehouse and logistics", "hint": "Loading docks, storage racks, entry after hours", "hours": ["mon-sat 07:00-21:00"], "areas": [
+    {"name": "Loading dock", "kind": "loading", "seconds": 600, "why": "Tells you when a truck waits too long. Vehicles that pass outside do not count."},
+    {"name": "Truck entry", "kind": "watched", "seconds": 5, "why": "Tells you about every vehicle that comes in."},
+    {"name": "Warehouse floor", "kind": "closed", "hours": "site", "seconds": 5, "why": "An alert when a person is inside after working hours."},
+    {"name": "Valuable racks", "kind": "closed", "seconds": 5, "why": "An alert whenever a person goes to these racks."},
+    {"name": "Forklift lane", "kind": "closed", "seconds": 5, "why": "An alert when a person walks in the lane of the forklifts."}]},
+  {"id": "hospital", "name": "Hospital or clinic", "hint": "Emergency entrance, medicine room, ambulance bay", "hours": ["mon-sun 08:00-20:00"], "areas": [
+    {"name": "Emergency entrance", "kind": "watched", "seconds": 5, "why": "Tells you who comes in, and not who walks along the corridor."},
+    {"name": "Medicine room", "kind": "closed", "seconds": 5, "why": "Every entry needs an answer from a person."},
+    {"name": "Equipment room", "kind": "closed", "hours": "site", "seconds": 5, "why": "Nobody may be here outside the working hours."},
+    {"name": "Corridor", "kind": "waiting", "seconds": 300, "why": "Quiet in normal traffic. Tells you when somebody stays for a long time."},
+    {"name": "Ambulance bay", "kind": "watched", "seconds": 5, "why": "Tells you about vehicles. It cannot tell an ambulance from another vehicle."}]},
+  {"id": "office", "name": "Office or software company", "hint": "Reception, server room, after hours, parking", "hours": ["mon-fri 09:00-19:00"], "areas": [
+    {"name": "Reception", "kind": "counted", "seconds": 5, "why": "Counts visitors, and not people who pass outside."},
+    {"name": "Server room", "kind": "closed", "seconds": 5, "why": "Every entry needs an answer from a person."},
+    {"name": "Office floor", "kind": "closed", "hours": "site", "seconds": 5, "why": "An alert when somebody is inside after office hours."},
+    {"name": "Reserved parking", "kind": "watched", "seconds": 5, "why": "Tells you when a vehicle comes into the reserved part."}]},
+  {"id": "campus", "name": "School or campus", "hint": "Gates, laboratories, server and store rooms", "hours": ["mon-sat 08:00-18:00"], "areas": [
+    {"name": "Main gate", "kind": "counted", "seconds": 5, "why": "Counts who comes in."},
+    {"name": "Laboratory", "kind": "closed", "hours": "site", "seconds": 5, "why": "Nobody may be here outside lesson hours."},
+    {"name": "Store room", "kind": "closed", "seconds": 5, "why": "Every entry needs an answer from a person."},
+    {"name": "Gate at night", "kind": "waiting", "hours": "site", "seconds": 120, "why": "Tells you when somebody hangs around at night."}]},
+  {"id": "home", "name": "Home", "hint": "Front door, garden, garage", "hours": [], "areas": [
+    {"name": "Front door", "kind": "watched", "seconds": 5, "why": "Tells you who comes to the door."},
+    {"name": "Garden", "kind": "closed", "hours": "own", "open": ["mon-sun 07:00-22:00"], "seconds": 8, "why": "An alert when somebody is in the garden at night."},
+    {"name": "Driveway", "kind": "watched", "seconds": 5, "why": "Tells you about vehicles and people."},
+    {"name": "Garage", "kind": "closed", "seconds": 5, "why": "Every entry needs an answer from you."}]},
+  {"id": "other", "name": "Something else", "hint": "Start empty and name every area yourself", "hours": [], "areas": []}
+]

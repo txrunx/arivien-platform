@@ -6,13 +6,17 @@ Please do not open a public issue. Use **Security > Report a vulnerability** in 
 repository on GitHub. Say what you did, what happened, and which version it was. Do not send
 video, pictures or names of persons.
 
-Version 0.5 is a working slice and not in use at customers. Only the newest version gets fixes.
+Version 0.6 is not in use at customers yet. Only the newest version gets fixes.
 
 ## What we protect, and against whom
 
 | Threat | Protection | Proof |
 |---|---|---|
-| Somebody on the network opens the screen | Caddy: TLS and a login. Ports open on this computer only | `make acceptance` |
+| Somebody on the network opens the screen | TLS and a login, asked by Caddy for every request. Five different wrong passwords, then five minutes of waiting. Ports open on this computer only, until `EDGE_BIND` or `--network` says otherwise | `make acceptance` |
+| Somebody who may only look changes settings or answers | Roles, checked by the server | `make settings-test` |
+| Another website sends requests with your login | A header that only our page can send, and a cookie with `SameSite=Lax` | `make settings-test`, `make acceptance` |
+| Passwords are stolen from the disk | PBKDF2 with 600,000 rounds. The passwords of cameras are stored readable, because the cameras need them | `crates/settings/src/auth.rs` |
+| A camera address makes the server open files or programs | Only stream addresses are accepted | `crates/settings/src/model.rs` |
 | A broken service or the agent approves its own alert | The console believes only Caddy, through a shared key | `make acceptance` |
 | An answer is changed in the database later | HMAC signature over each answer | `make audit` |
 | The agent uses a dangerous tool | Arguments, SHACL and OPA must all agree. CRITICAL and unknown tools are denied | `crates/harness/tests/harness.rs` |
@@ -29,7 +33,11 @@ Version 0.5 is a working slice and not in use at customers. Only the newest vers
 ## Known limits
 
 - Volumes and backups are not encrypted. Encrypt the disk.
-- Everybody with a login sees all alerts and may ask all questions. There are no roles.
+- Everybody with a login sees all cameras and alerts and may ask all questions. Roles limit only who
+  answers and who changes settings.
+- An administrator can make the server connect to addresses in the network, because it has to test
+  cameras there. Give this role to few people.
+- The connection to Home Assistant has a password and no encryption.
 - Services inside `arivien-core` talk without TLS and, except for the broker and the screen,
   without passwords.
 - Members of the group `docker` control everything.

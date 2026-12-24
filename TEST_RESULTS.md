@@ -1,33 +1,41 @@
 # Test results
 
-Version 0.5.0, run on 23 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
-Compose 2.40.3 and Rust 1.100.1. Every line was executed, and the output is copied from those runs.
-Lines 12 to 15 ran before the last changes of this version, all others on the final state.
-Lines 4 to 11, 16 and 17 ran on a separate copy of the repository with its own volumes.
+Version 0.6.0, run on 24 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
+Compose 2.40.3 and Rust 1.100.1. Every line was executed, on a separate copy of the repository with
+its own volumes. Lines 14 to 17 are from version 0.5.0 and were not repeated.
 
-**The images were not built with the Dockerfiles of this version.** That needs a download of packages,
-and this computer had no room for it. The programs were compiled in the same Rust image, without
-network, and copied onto the images of version 0.4. CI built all nine Dockerfiles without an error.
+**The images were not built with the Dockerfiles of this version.** That needs a download of packages.
+The programs were compiled in the same Rust image, without network, and copied onto the images of
+version 0.5. CI has to show that the Dockerfiles work, also the two new ones. Clippy and `cargo audit`
+run only in CI.
 
 | No. | What | Key output | Result |
 |---|---|---|---|
-| 1 | `cargo test --workspace` | 149 tests passed, 0 failed | Pass |
+| 1 | `cargo test --workspace` | 176 tests passed, 0 failed | Pass |
 | 2 | golden events, part of line 1 | 200 of 200 cases | Pass |
 | 3 | `cargo fmt --all --check` | no difference | Pass |
 | 4 | `make policy-check` | `PASS: 18/18` | Pass |
-| 5 | `docker compose config` with all profiles, `compose.agent.yml`, `compose.webcam.yml` | no error | Pass |
-| 6 | `make health` | `HEALTHY`, 13 of 13 services | Pass |
-| 7 | `make smoke` | `SMOKE TEST PASSED` | Pass |
-| 8 | `make rag-eval` | recall 0.97, citations 1.00, abstention 0.98 | Pass |
-| 9 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 61 checks, also on a store with older events | Pass |
-| 10 | `make semantics-validate`, `make shacl-check` | `semantics ok`; 25 cases, 0 wrong, slowest 0.34 ms | Pass |
-| 11 | backup and restore with `scripts/backup.sh` | 33 events, 18 alerts and 102 tool calls before and after | Pass |
-| 12 | Frigate 0.18.4 with a moving public photo | 2 people found, 2 alerts, each with a blurred picture | Pass |
-| 13 | a local language model chooses the steps | 3 events, see below | Pass, with limits |
-| 14 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
-| 15 | approval screen in a browser, 420 pixels wide | blurred picture, button for the clear one, other cameras, ticket | Pass |
-| 16 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid, new measurements there | Pass |
-| 17 | dashboard and approval screen in a browser, with three services stopped on purpose | the held event and both failures are shown, the warning `EventsHeld` fires, the alert says what is not known | Pass |
+| 5 | `scripts/install.sh --network` on an empty system, then once more | healthy after 40 s, the page opens over the network address with its certificate | Pass |
+| 6 | `make smoke` | `SMOKE TEST PASSED` | Pass |
+| 7 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 61 checks | Pass |
+| 8 | `make settings-test`: login, roles, saving, a new area leads to an alert, Home Assistant hears it, undo | `SETTINGS TEST PASSED`, 21 checks | Pass |
+| 9 | `make rag-eval` | `RAG EVALUATION PASSED` | Pass |
+| 10 | `make semantics-validate`, `make shacl-check` | `semantics ok`; 25 cases, 0 wrong | Pass |
+| 11 | backup and restore, with a password changed in between | 17 events and 12 alerts before and after, the old password counts again and the newer one is refused | Pass |
+| 12 | an old password sent 12 times, then the right one | 12 times refused, then let in | Pass |
+| 13 | by hand with a webcam and Frigate 0.18.4: setup guide, ready setup, area drawn on the picture, alerts, reports, users | alerts of real people in the drawn area | Pass |
+| 14 | a local language model chooses the steps | 3 events, see below | Pass, with limits |
+| 15 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
+| 16 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid | Pass |
+| 17 | dashboard and screen, with three services stopped on purpose | the held event and both failures are shown | Pass |
+| 18 | test message to a phone | arrived at a pretend phone service | Pass, **no real phone** |
+| 19 | Home Assistant | a pretend broker got the areas, the alert and the picture | Pass, **no real Home Assistant** |
+| 20 | network cameras, ONVIF, search for cameras | - | **Not tested: no such camera here** |
+| 21 | codes for the phone, 11 lengths | all read back by the QR reader of OpenCV | Pass |
+| 22 | update of an installation of version 0.5.0 | all parts healthy, its events and alerts are still there, a new alert came from the webcam | Pass |
+
+The first run of line 7 failed: another program still sent an old password from the same address, and
+that locked the right one out for five minutes. The same wrong password now counts once (line 12).
 
 The states of all capabilities are counted in [docs/00-coverage.md](docs/00-coverage.md).
 
@@ -40,7 +48,7 @@ comparison (SFace, the same person from 0.363). Neither is part of this reposito
 |---|---|---|
 | Faces found in 42 photos with faces, 158 blurred versions | 154 | **0** |
 | Same person recognised at the known place of the face, 119 faces | - | **0**, highest 0.33, middle 0.18 |
-| Photo that went through Frigate (line 12) | 2 | **0** |
+| Photo that went through Frigate, version 0.5.0 | 2 | **0** |
 
 How fine may the squares on a body be? 61 people seen from head to foot:
 
@@ -78,14 +86,17 @@ place of the agent (`PLANNER=hermes`). **A model of the Hermes family was not tr
 
 ```text
 arivien-console running healthy
+arivien-finder running healthy
 arivien-guardrails running healthy
 arivien-harness running healthy
+arivien-home running healthy
 arivien-normalizer running healthy
 arivien-notifier running healthy
 arivien-rag running healthy
 arivien-rag-indexer running healthy
 arivien-redactor running healthy
 arivien-semantic-validator running healthy
+arivien-settings running healthy
 arivien-store running healthy
 caddy running healthy
 mosquitto running healthy

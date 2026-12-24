@@ -71,12 +71,13 @@ fn rule(name: &str, passed: bool, detail: String) -> RuleResult {
 }
 
 fn evaluate(e: &NormalizedEvent, s: &Semantics) -> (Vec<RuleResult>, GuardrailOutcome) {
-    let (min_score, min_duration) = (s.min_score(e.event_type), s.min_duration(e.event_type));
+    let (min_score, min_duration) = (s.min_score(e.event_type), s.min_duration(e.event_type, e.zone.as_deref()));
     let zone = e.zone.as_deref();
     let short = if e.status == EventStatus::Emitted { Suppress } else { Abstain };
     // (result, what happens when it fails)
     let checks = [
         (rule("actionable_type", s.actionable(e.event_type), format!("{} in {}", e.label, zone.unwrap_or("no zone"))), Suppress),
+        (rule("alert_wanted", zone.is_none_or(|z| s.alerts_wanted(z)), "whether this place is only counted".into()), Suppress),
         (rule("emitted_status", e.status == EventStatus::Emitted, format!("{:?}", e.status)), Abstain),
         (rule("min_duration", e.duration_s >= min_duration, format!("{} s, needs {min_duration} s", e.duration_s)), short),
         match e.score {

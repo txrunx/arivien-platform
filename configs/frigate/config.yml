@@ -1,3 +1,5 @@
+# What the settings page starts from: hardware and everything else that it does not ask for.
+# The cameras here count only until somebody saves on the settings page.
 # Zone names must exist in semantics/zones.yaml.
 mqtt:
   enabled: true
@@ -6,6 +8,12 @@ mqtt:
   password: "{FRIGATE_MQTT_PASSWORD}"
 tls:
   enabled: false        # Caddy does TLS
+auth:
+  enabled: false        # Caddy asks for the login, the same one as for the screen
+proxy:
+  auth_secret: "{FRIGATE_PROXY_KEY}"
+  header_map: { user: x-arivien-user }
+  default_role: viewer  # cameras are changed on the settings page only
 detectors:
   cpu1: { type: cpu, num_threads: 3 }   # replace by a Coral, OpenVINO or GPU on site
 objects:

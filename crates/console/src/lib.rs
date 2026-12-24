@@ -7,7 +7,6 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
 
-const PAGE: &str = include_str!("page.html");
 const LONGEST_NOTE: usize = 500;
 const LONGEST_QUESTION: usize = 300;
 
@@ -22,6 +21,9 @@ pub struct Request<'a> {
     pub path: &'a str,
     pub proxy_key: &'a str,
     pub person: &'a str,
+    /// admin, guard or viewer. Caddy says it, from the login.
+    pub role: &'a str,
+    pub query: &'a str,
     /// The page sends X-Arivien-Action. Another website cannot.
     pub from_page: bool,
     pub body: &'a str,
@@ -29,7 +31,10 @@ pub struct Request<'a> {
 
 #[derive(Debug, PartialEq)]
 pub enum Reply {
-    Page(&'static str),
+    /// (content type, text)
+    File(&'static str, &'static str),
+    /// For the spreadsheet of a customer
+    Csv(String),
     Json(u16, Value),
 }
 
@@ -59,18 +64,54 @@ pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, near: &Nei
         return error(401, "Sign in first.");
     }
     let done = |result: Result<Reply, String>| result.unwrap_or_else(|e| error(500, &format!("The database does not answer: {e}")));
+    let answers = r.from_page && ["admin", "guard"].contains(&r.role);
+    let script = "text/javascript; charset=utf-8";
     match (r.method, r.path) {
-        ("GET", "/") => Reply::Page(PAGE),
+        ("GET", "/") => Reply::File("text/html; charset=utf-8", include_str!("page.html")),
+        ("GET", "/app.css") => Reply::File("text/css; charset=utf-8", include_str!("app.css")),
+        ("GET", "/app.js") => Reply::File(script, include_str!("app.js")),
+        ("GET", "/setup.js") => Reply::File(script, include_str!("setup.js")),
         ("GET", "/api/waiting") => done(list(store, AlertList::Waiting, r.person, phone)),
         ("GET", "/api/decided") => done(list(store, AlertList::Decided, r.person, phone)),
         ("GET", "/api/information") => done(list(store, AlertList::Information, r.person, phone)),
-        ("POST", "/api/decide") if r.from_page => done(decide(r, store, keys, near.allowed)),
+        ("POST", "/api/decide") if answers => done(decide(r, store, keys, near.allowed)),
         ("POST", "/api/ask") if r.from_page => question(r, near.ask),
-        ("POST", "/api/ticket") if r.from_page => done(ticket(r, store, keys, near.allowed)),
+        ("POST", "/api/ticket") if answers => done(ticket(r, store, keys, near.allowed)),
         ("POST", "/api/trace") if r.from_page => done(trace(r, store)),
+        ("GET", "/api/report") => done(report(r.query, store)),
+        ("GET", "/api/report.csv") => done(csv(r.query, store)),
+        ("POST", _) if r.from_page => error(403, "You may look, but not answer. Ask an administrator."),
         ("POST", _) => error(403, "Use the page."),
         _ => error(404, "Not found."),
     }
+}
+
+/// from, to and step in seconds, out of ?from=1&to=2&step=3600
+fn span(query: &str) -> Option<(f64, f64, f64)> {
+    let get = |name: &str| query.split('&').find_map(|p| p.split_once('=').filter(|(k, _)| *k == name)).and_then(|(_, v)| v.parse::<f64>().ok());
+    let (from, to, step) = (get("from")?, get("to")?, get("step").unwrap_or(3600.0));
+    (from.is_finite() && to > from && to - from <= 400.0 * 86400.0 && step >= 3600.0 && (to - from) / step <= 800.0).then_some((from, to, step))
+}
+
+fn report(query: &str, store: &Store) -> Result<Reply, String> {
+    let Some((from, to, step)) = span(query) else { return Ok(error(400, "This time is not possible.")) };
+    store.report(from, to, step).map(|v| Reply::Json(200, v)).map_err(|e| e.to_string())
+}
+
+/// A spreadsheet program runs what looks like a formula, so such a text gets a mark in front.
+fn cell(v: &Value) -> String {
+    let text = v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, String::from);
+    let safe = if v.is_string() && text.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{text}") } else { text };
+    format!("\"{}\"", safe.replace('"', "\"\""))
+}
+
+fn csv(query: &str, store: &Store) -> Result<Reply, String> {
+    let Some((from, to, _)) = span(query) else { return Ok(error(400, "This time is not possible.")) };
+    let head = ["started_at_utc", "seconds", "event", "area", "camera", "seen", "score", "decision", "reason", "answer", "answered_by", "note"];
+    let rows = store.event_rows(from, to).map_err(|e| e.to_string())?;
+    let lines = rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(","));
+    // The mark at the start tells Excel that the text is UTF-8.
+    Ok(Reply::Csv(format!("\u{feff}{}\r\n{}\r\n", head.join(","), lines.collect::<Vec<_>>().join("\r\n"))))
 }
 
 fn question(r: &Request, ask: &Ask) -> Reply {
@@ -259,15 +300,63 @@ mod tests {
             let near = Neighbours { ask: &|q| if q == "down" { Err("no".into()) } else { Ok(json!({"answer": q})) }, allowed };
             match handle(&r, &self.store, &self.keys, &Value::Null, &near) {
                 Reply::Json(status, v) => (status, v),
-                Reply::Page(_) => (200, Value::Null),
+                Reply::File(kind, text) => (200, json!([kind, text])),
+                Reply::Csv(text) => (200, json!(text)),
             }
         }
         fn get(&self, path: &str) -> Value {
-            self.ask(Request { method: "GET", path, proxy_key: "p", person: "asha", ..Default::default() }).1
+            self.ask(Request { method: "GET", path, proxy_key: "p", person: "asha", role: "guard", ..Default::default() }).1
         }
         fn answer(&self, id: &str, verdict: &str) -> u16 {
             let body = json!({"alert_id": id, "verdict": verdict, "note": "guard checked"}).to_string();
-            self.ask(Request { method: "POST", path: "/api/decide", proxy_key: "p", person: "asha", from_page: true, body: &body }).0
+            self.ask(Request {
+                method: "POST",
+                path: "/api/decide",
+                proxy_key: "p",
+                person: "asha",
+                role: "guard",
+                from_page: true,
+                body: &body,
+                ..Default::default()
+            })
+            .0
+        }
+    }
+
+    #[test]
+    fn who_may_only_look_cannot_answer() {
+        let s = site();
+        let body = json!({"alert_id": ID, "verdict": "approved"}).to_string();
+        let r =
+            |role| Request { method: "POST", path: "/api/decide", proxy_key: "p", person: "ravi", role, from_page: true, body: &body, ..Default::default() };
+        assert_eq!((s.ask(r("viewer")).0, s.ask(r("")).0, s.ask(r("guard")).0), (403, 403, 200));
+    }
+
+    #[test]
+    fn the_report_counts_and_the_spreadsheet_runs_no_formula() {
+        let s = site();
+        let body = json!({"alert_id": ID, "verdict": "rejected", "note": "=HYPERLINK(1)"}).to_string();
+        s.ask(Request {
+            method: "POST",
+            path: "/api/decide",
+            proxy_key: "p",
+            person: "asha",
+            role: "guard",
+            from_page: true,
+            body: &body,
+            ..Default::default()
+        });
+        let get = |path, query| s.ask(Request { method: "GET", path, query, proxy_key: "p", person: "asha", ..Default::default() });
+        let (_, v) = get("/api/report", "from=0&to=7200&step=3600");
+        assert_eq!(
+            (&v["rows"][0]["count"], &v["rows"][0]["step"], &v["rows"][0]["event_type"]),
+            (&json!(2), &json!(0), &json!("unauthorized_presence")),
+            "{v}"
+        );
+        let text = get("/api/report.csv", "from=0&to=7200").1;
+        assert!(text.as_str().unwrap().contains("\"'=HYPERLINK(1)\"") && text.as_str().unwrap().contains("1970-01-01 00:00:00"), "{text}");
+        for bad in ["", "from=5&to=1", "from=0&to=x", "from=0&to=1e12"] {
+            assert_eq!(get("/api/report", bad).0, 400, "{bad}");
         }
     }
 
@@ -317,7 +406,16 @@ mod tests {
     fn nobody_answers_without_going_through_the_login() {
         let s = site();
         let body = json!({"alert_id": ID, "verdict": "approved"}).to_string();
-        let good = || Request { method: "POST", path: "/api/decide", proxy_key: "p", person: "asha", from_page: true, body: &body };
+        let good = || Request {
+            method: "POST",
+            path: "/api/decide",
+            proxy_key: "p",
+            person: "asha",
+            role: "guard",
+            from_page: true,
+            body: &body,
+            ..Default::default()
+        };
         assert_eq!(s.ask(Request { proxy_key: "", ..good() }).0, 401);
         assert_eq!(s.ask(Request { proxy_key: "wrong", ..good() }).0, 401);
         assert_eq!(s.ask(Request { person: "", ..good() }).0, 401);
@@ -346,7 +444,7 @@ mod tests {
         let s = site();
         let ask = |text: &str, from_page| {
             let body = json!({ "question": text }).to_string();
-            s.ask(Request { method: "POST", path: "/api/ask", proxy_key: "p", person: "asha", from_page, body: &body })
+            s.ask(Request { method: "POST", path: "/api/ask", proxy_key: "p", person: "asha", role: "guard", from_page, body: &body, ..Default::default() })
         };
         assert_eq!(ask("trucks today", true), (200, json!({"answer": "trucks today"})));
         assert_eq!([ask("", true).0, ask("down", true).0, ask("trucks", false).0], [400, 502, 403]);
@@ -355,11 +453,25 @@ mod tests {
     #[test]
     fn the_trace_of_an_unknown_event_is_not_found() {
         let body = json!({"event": "x"}).to_string();
-        assert_eq!(site().ask(Request { method: "POST", path: "/api/trace", proxy_key: "p", person: "asha", from_page: true, body: &body }).0, 404);
+        assert_eq!(
+            site()
+                .ask(Request {
+                    method: "POST",
+                    path: "/api/trace",
+                    proxy_key: "p",
+                    person: "asha",
+                    role: "guard",
+                    from_page: true,
+                    body: &body,
+                    ..Default::default()
+                })
+                .0,
+            404
+        );
     }
 
     fn post<'a>(path: &'a str, body: &'a str) -> Request<'a> {
-        Request { method: "POST", path, proxy_key: "p", person: "asha", from_page: true, body }
+        Request { method: "POST", path, proxy_key: "p", person: "asha", role: "guard", from_page: true, body, ..Default::default() }
     }
 
     #[test]

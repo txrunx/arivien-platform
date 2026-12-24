@@ -11,6 +11,10 @@ use std::time::Duration;
 pub struct Phone {
     pub ntfy: Option<Ntfy>,
     pub telegram: Option<Telegram>,
+    /// From the settings page. Without it the service keeps what its environment says.
+    pub everything: Option<bool>,
+    pub details: Option<bool>,
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -153,7 +157,7 @@ mod tests {
     }
 
     fn ntfy(server: String) -> Phone {
-        Phone { ntfy: Some(Ntfy { server, topic: "secret-topic".into(), token: None }), telegram: None }
+        Phone { ntfy: Some(Ntfy { server, topic: "secret-topic".into(), token: None }), ..Phone::default() }
     }
 
     #[test]

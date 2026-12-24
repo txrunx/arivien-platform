@@ -4,7 +4,7 @@
 is built. **It does not cover** how things work: see [03-system-design.md](03-system-design.md)
 and [06-rag.md](06-rag.md).
 
-Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-layer) · [L0 Scope and policy](#l0-scope-and-policy) · [L1 Normalization](#l1-normalization) · [KP-1 Semantic layer](#kp-1-semantic-layer) · [KP-2 Ontology and graph](#kp-2-ontology-and-graph) · [L2 Guardrails](#l2-guardrails) · [L3 Agent and harness](#l3-agent-and-harness) · [XC-1 Memory](#xc-1-memory) · [XC-2 Tooling](#xc-2-tooling) · [XC-3 RAG plane](#xc-3-rag-plane) · [Semantic shell](#semantic-shell) · [L4 Data, security, observability](#l4-data-security-observability) · [PS Production system](#ps-production-system) · [Deferred](#known-deferred-items) · [Changes](#change-log-of-ledger-updates)
+Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-layer) · [L0 Scope and policy](#l0-scope-and-policy) · [L1 Normalization](#l1-normalization) · [KP-1 Semantic layer](#kp-1-semantic-layer) · [KP-2 Ontology and graph](#kp-2-ontology-and-graph) · [L2 Guardrails](#l2-guardrails) · [L3 Agent and harness](#l3-agent-and-harness) · [XC-1 Memory](#xc-1-memory) · [XC-2 Tooling](#xc-2-tooling) · [XC-3 RAG plane](#xc-3-rag-plane) · [Semantic shell](#semantic-shell) · [L4 Data, security, observability](#l4-data-security-observability) · [PS Production system](#ps-production-system) · [UI Settings and daily use](#ui-settings-and-daily-use) · [Deferred](#known-deferred-items) · [Changes](#change-log-of-ledger-updates)
 
 ## How to read this file
 
@@ -35,7 +35,8 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | [Semantic shell](#semantic-shell) | 7 | 0 | 0 | 0 | 0 |
 | [L4 Data, security, observability](#l4-data-security-observability) | 5 | 0 | 0 | 0 | 2 |
 | [PS Production system](#ps-production-system) | 10 | 2 | 1 | 0 | 5 |
-| **All 117** | **81** | **16** | **1** | **0** | **19** |
+| [UI Settings and daily use](#ui-settings-and-daily-use) | 7 | 3 | 0 | 0 | 1 |
+| **All 128** | **88** | **19** | **1** | **0** | **20** |
 
 ## L0 Scope and policy
 
@@ -57,7 +58,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Raw payload kept apart | L1 | implemented | `Store::open_raw`, volume `arivien-raw` | - | - | - |
 | Labels resolved through the SKOS glossary | L1 | implemented | `semantics/glossary.ttl`, `crates/event-store/src/glossary.rs` | - | - | - |
 | Snapshot and clip references | L1 | partial | alert fields `picture` and `caption`, `make acceptance` | Only a blurred picture is named. Clips have no reference, because a clip is not blurred | Blur clips, picture by picture | `crates/redactor`, `NormalizedEvent::redacted_snapshot_ref` |
-| A real camera through Frigate | L1 | partial | `compose.webcam.yml`, `scripts/webcam.py`, tried by hand with Frigate 0.18.4, line 12 in `TEST_RESULTS.md` | One webcam for a short time, and a photo in place of a camera. No network camera, no customer site | A trial of two weeks with one camera on site | `configs/frigate/config.yml` |
+| A real camera through Frigate | L1 | partial | `compose.webcam.yml`, `scripts/webcam.py`, tried by hand with Frigate 0.18.4, line 13 in `TEST_RESULTS.md` | One webcam for a short time, and a photo in place of a camera. No network camera, no customer site | A trial of two weeks with one camera on site | `configs/frigate/config.yml` |
 | Reading files that people attach | L1 | deferred | - | Site documents are read. Pictures and mail that people send are not, because nobody could blur or check them first | When a customer needs it | `site-docs/` |
 
 ## KP-1 Semantic layer
@@ -165,7 +166,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Private data never indexed | XC-3 | implemented | test `nothing_private_is_in_the_index`, `make acceptance` | - | - | - |
 | Golden questions and `make rag-eval` | XC-3 | implemented | `tests/rag-golden/queries.jsonl`, 44 questions, CI | - | - | - |
 | Agent tools `search_events`, `search_history_summary`, `ask_site_docs` | XC-3 | implemented | `crates/harness/src/tools.rs`, `make smoke` | - | - | - |
-| Questions on the screen | XC-3 | implemented | tab "Ask" in `crates/console/src/page.html`, `make acceptance` | - | - | - |
+| Questions on the screen | XC-3 | implemented | tab "Ask" in `crates/console/src/app.js`, `make acceptance` | - | - | - |
 
 ## Semantic shell
 
@@ -214,6 +215,22 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Volumes `opa-bundle`, `semantics-data`, `shacl-data` | PS Production system | deferred | `./policies` and `./semantics` are mounted read-only | A copy in a volume could differ from what is in Git | Together with signed bundles | `docker-compose.yml` |
 | Documents with one shape per chapter | PS Production system | implemented | `docs/` | - | - | - |
 
+## UI Settings and daily use
+
+| Capability | Layer | Status | Evidence | Why not covered (if not) | Next step | Seam / plug-in point |
+|---|---|---|---|---|---|---|
+| Whole setup on the screen, no file to edit | UI | implemented | `crates/settings/src/lib.rs`, `make settings-test`, `docs/07-settings.md` | - | - | - |
+| Add a camera with a test picture before saving | UI | partial | test `a_camera_is_tried_before_it_is_saved`, tried by hand with one webcam | Addresses of brands and ONVIF were not tried on real cameras | Try each brand at the first site | `makers` in `crates/console/src/setup.js` |
+| Find cameras in the network | UI | partial | `crates/settings/src/find.rs`, service `arivien-finder` | Looks for the streaming ports only. Never tried in a network with cameras | Try it at the first site | `crates/settings/src/find.rs` |
+| Draw areas on the picture | UI | implemented | `crates/console/src/setup.js`, `make settings-test` | - | - | - |
+| Ready setups for industries | UI | implemented | `crates/settings/src/industries.json`, test `every_ready_setup_can_be_saved` | - | - | - |
+| History of settings and a way back | UI | implemented | `make settings-test` | - | - | - |
+| Users with roles, one login for everything | UI | implemented | `crates/settings/src/auth.rs`, `make settings-test` | - | - | - |
+| Phone connected with a code | UI | implemented | `crates/settings/src/qr.rs`, read back with the QR reader of OpenCV, line 21 in `TEST_RESULTS.md` | - | - | - |
+| Home Assistant | UI | partial | `crates/home`, `make settings-test` against a pretend broker | Not tried with a real Home Assistant. The connection is not encrypted | Connect a real one | `crates/home/src/lib.rs` |
+| Reports and a file for Excel | UI | implemented | `Store::report`, test `the_report_counts_and_the_spreadsheet_runs_no_formula` | - | - | - |
+| Absence, protective clothing, machine state | UI | deferred | `docs/07-settings.md` 7.10 | Frigate reports what is there, not what is missing, and its model does not know clothing or machines | When a customer needs it, with a model of its own | `configs/frigate/config.yml` |
+
 ## Known deferred items
 
 The largest gaps, in the order in which they help most:
@@ -232,3 +249,4 @@ The largest gaps, in the order in which they help most:
 | 2026-12-23 | 0.2.0 | 25 | 6 | 3 | 50 | - | First list, before any change |
 | 2026-12-23 | 0.4.0 | 63 | 7 | 5 | 9 | - | Semantic shell, OPA as a service, questions with sources, opening hours, retention, limits, repository files |
 | 2026-12-23 | 0.5.0 | 81 | 16 | 1 | 0 | 19 | Blurred pictures, planner for a local model, tickets, other cameras, cloud gateway, 200 golden cases, format check. JSON schemas, quarantine, abstain, cooldown, policy version check, failure attribution, tool order audit, interventions. Status `deferred`, and rows for wishes that had none |
+| 2026-12-24 | 0.6.0 | 88 | 19 | 1 | 0 | 20 | New layer UI: settings page, roles, areas drawn on the picture, ready setups, reports, Home Assistant |

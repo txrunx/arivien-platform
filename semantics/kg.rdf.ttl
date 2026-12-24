@@ -6,7 +6,7 @@
 @prefix site: <https://arivien.local/id/site/> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 
-arv:graph owl:versionInfo "kg-1.1.0" .
+arv:graph owl:versionInfo "kg-1.2.0" .
 
 site:main a arv:Site ; arv:hasCamera cam:dock, cam:webcam .
 
@@ -16,6 +16,7 @@ zone:shop_floor a arv:RestrictedZone ; arv:locatedIn site:main ; arv:adjacentTo 
 zone:high_value_aisle a arv:HighValueZone ; arv:locatedIn site:main ; arv:adjacentTo zone:shop_floor .
 zone:entrance a arv:PublicZone ; arv:locatedIn site:main .
 zone:loading_dock a arv:LoadingZone ; arv:locatedIn site:main .
+zone:parking a arv:WatchedZone ; arv:locatedIn site:main .
 
 # Where the camera hangs. It can see more zones than this one.
 cam:dock a arv:Camera ; arv:hangsIn zone:loading_dock .

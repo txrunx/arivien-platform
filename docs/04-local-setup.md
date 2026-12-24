@@ -2,7 +2,8 @@
 
 **Covers:** installing, setting up, testing and repairing one site. **Does not cover:** why it is built
 this way ([01-architecture.md](01-architecture.md)). The sizes in 4.1 are estimates, not
-measurements, and no real camera has been connected yet.
+measurements, and no network camera has been connected yet. Everything after the installation is done
+on the screen: [07-settings.md](07-settings.md).
 
 **Contents:** [4.1 Hardware sizing by camera count](#41-hardware-sizing-by-camera-count) · [4.2 OS and base packages](#42-os-and-base-packages) · [4.3 Complete Compose file with profiles](#43-complete-compose-file-with-profiles) · [4.4 Frigate config essentials](#44-frigate-config-essentials) · [4.5 .env.example](#45-envexample) · [4.6 Secrets provisioning](#46-secrets-provisioning) · [4.7 Security hardening checklist](#47-security-hardening-checklist) · [4.8 Semantics and policies](#48-semantics-and-policies) · [4.9 Golden-set and regression](#49-golden-set-and-regression) · [4.10 Smoke tests](#410-smoke-tests) · [4.11 Backup/restore](#411-backuprestore) · [4.12 Troubleshooting table](#412-troubleshooting-table) · [4.13 Make target reference](#413-make-target-reference) · [4.14 A local language model](#414-a-local-language-model)
 
@@ -45,6 +46,7 @@ repository. `compose.local.yml` only includes it.
 
 | You want | Command |
 |---|---|
+| A site for a customer | `sh scripts/install.sh --network` |
 | The pipeline only | `make up-core` |
 | The full site | `make up-full` |
 | The pipeline with a pretend camera | `make up-core`, then `docker compose --profile core --profile dev up -d` |
@@ -52,33 +54,35 @@ repository. `compose.local.yml` only includes it.
 
 | Profile | Services |
 |---|---|
-| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-redactor`, `arivien-console`, `arivien-notifier`, `arivien-semantic-validator`, `opa`, `arivien-rag`, `arivien-rag-indexer`, `arivien-store`, `caddy` |
+| `core` | `mosquitto`, `arivien-normalizer`, `arivien-guardrails`, `arivien-harness`, `arivien-redactor`, `arivien-console`, `arivien-settings`, `arivien-finder`, `arivien-home`, `arivien-notifier`, `arivien-semantic-validator`, `opa`, `arivien-rag`, `arivien-rag-indexer`, `arivien-store`, `caddy` |
 | `frigate` | `frigate` |
 | `obs` | `otel-collector`, `prometheus`, `grafana` |
 | `agent` | `arivien-model`, the way to a local language model. See 4.14 |
 | `cloud-gateway` | `arivien-gateway`. See [05-cloud-setup.md](05-cloud-setup.md) |
-| `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub`, `site-stub` |
+| `dev` | `mock-camera`, `mosquitto-sub`, `phone-stub`, `home-stub`, `site-stub` |
 
 | Address | Shows | Login |
 |---|---|---|
-| `https://localhost:8443` | Approval screen, tab "Ask" | `admin` and those made with `make user` |
-| `https://localhost:8444` | Frigate | Its own |
-| `https://localhost:8445` | Dashboards | Same as the approval screen |
+| `https://localhost:8443` | The screen | `admin` and the people under Users |
+| `https://localhost:8444` | Recordings (Frigate). People may look, cameras are changed on the settings page | The same |
+| `https://localhost:8445` | Dashboards | The same |
+
+**`install.sh` and the network.** Without `--network` only this computer can open the screen. With it,
+phones and other computers in the same network can, over TLS and with a login. Do not open the port in
+the router: from outside use a VPN. Use Ubuntu for a customer. With Docker in WSL the address belongs to
+Windows inside, and other computers do not reach it without more settings in Windows.
 
 ## 4.4 Frigate config essentials
 
-Edit `configs/frigate/config.yml`:
+Cameras and areas are set on the screen. `configs/frigate/config.yml` holds the rest, above all the
+hardware:
 
-1. Set the camera address and `enabled: true`. Use the camera's second, smaller stream
-   for detection. Address with password: see 4.6.
-2. Choose a detector. The example uses the processor, which is enough for one camera.
-3. Draw zones in Frigate and copy them to the file. **The names must exist in
-   `semantics/zones.yaml`**, otherwise the guardrails hold the events.
-4. For Intel graphics or a Coral, remove the comment before `devices:` in
+1. Choose a detector. The example uses the processor, which is enough for one camera.
+2. For Intel graphics or a Coral, remove the comment before `devices:` in
    `docker-compose.yml`.
+3. `docker compose --profile core restart arivien-settings`, then the same for `frigate`.
 
-Frigate opens at `https://localhost:8444` with its own login. Its first password is in
-`docker compose --profile frigate logs frigate`.
+The cameras in this file count only until somebody saves on the settings page.
 
 ### Test with the webcam of a Windows PC
 
@@ -95,11 +99,8 @@ docker compose -f docker-compose.yml -f compose.webcam.yml --profile core --prof
 The whole picture is the zone `after_hours`: a person who stays 5 seconds leads to an alert. Dogs,
 cats and birds are recognised and suppressed. Video is not recorded, pictures of detections are kept
 for one day in Frigate. The camera is on only while Frigate runs.
-The approval screen shows it live with boxes, and a blurred picture on each alert. For other cameras, name them
-in `.env`: `CAMERAS=dock,entrance`. Frigate needs about 7 GB of disk
-space and 1 GB of memory. It prints the password of its user `admin` once, in its first log:
-`docker logs arivien-frigate-1 2>&1 | grep Password`. Settings:
-[`configs/frigate/webcam.yml`](../configs/frigate/webcam.yml).
+The screen shows it live with boxes, and a blurred picture on each alert. Frigate needs about 7 GB of
+disk space and 1 GB of memory. Settings: [`configs/frigate/webcam.yml`](../configs/frigate/webcam.yml).
 
 ## 4.5 .env.example
 
@@ -108,7 +109,7 @@ space and 1 GB of memory. It prints the password of its user `admin` once, in it
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
-| `ARIVIEN_VERSION` | `0.5.0` | Image version. **Raise it in your own `.env` after an update** |
+| `ARIVIEN_VERSION` | `0.6.0` | Image version. **Raise it in your own `.env` after an update** |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
 | `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 8, 4000, 0.05, 20 | Budgets for one event |
@@ -116,9 +117,7 @@ space and 1 GB of memory. It prints the password of its user `admin` once, in it
 | `MODEL_HOST`, `MODEL_PORT` | `host-gateway`, `9931` | Where the language model listens. `host-gateway` = this computer |
 | `PICTURES_KEEP_DAYS` | `7` | Blurred pictures older than this are deleted |
 | `CLOUD_URL`, `CLOUD_DIR` | empty, `./secrets/cloud` | Cloud address, and the folder with its certificates |
-| `PHONE_FOR` | `pending` | `all` also sends information |
-| `PHONE_DETAILS` | `off` | `on` adds zone, camera and duration to the message |
-| `ARIVIEN_URL` | empty | Address that opens when you tap the message |
+| `PHONE_FOR`, `PHONE_DETAILS`, `ARIVIEN_URL` | `pending`, `off`, empty | For a phone connected with `make phone`. The settings page replaces them |
 | `REMIND_AFTER_S` | `300` | One reminder without an answer. `0` = never |
 | `RETAIN_DAYS` | `0` | Events, decisions, alerts and answers older than this are deleted. `0` = never |
 | `RAW_RETAIN_DAYS` | `30` | The same for raw camera messages |
@@ -136,10 +135,13 @@ space and 1 GB of memory. It prints the password of its user `admin` once, in it
 `make secrets` makes random passwords and a certificate. It never replaces existing
 files. `make up-core` runs it for you.
 
-- Approval screen and dashboards: user `admin`, password in `secrets/caddy_admin`.
-- Each person who answers alerts gets a login of their own: `make user LOGIN=asha`. The
-  name is stored with each answer. To remove one, delete the line in
-  `secrets/caddy_users` and restart `caddy`.
+- The screen: user `admin`, first password in `secrets/caddy_admin`. Choose another one after the first login.
+- Each person who answers alerts gets a login of their own under Users. The name is stored with each
+  answer. `make user LOGIN=asha ROLE=guard` does the same on the computer, and helps when nobody can
+  sign in any more.
+
+The next three paragraphs are for sites without the settings page. The screen does the same: see
+[7.5](07-settings.md#75-phone).
 
 **Phone with ntfy:** `make phone`, follow the three steps it prints. Whoever knows the
 topic can read the messages. Your own ntfy server: `NTFY_SERVER=https://... make phone`.
@@ -162,10 +164,8 @@ Other secrets:
 
 - New passwords: delete the files in `secrets/`, run `make secrets`, then `make down` and
   `make up-core`.
-- A camera password does not belong in `configs/frigate/config.yml`, which is in Git. Put
-  it in `secrets/frigate_camera`, add a secret with the target
-  `FRIGATE_CAMERA_PASSWORD` to the `frigate` service, and write
-  `rtsp://user:{FRIGATE_CAMERA_PASSWORD}@address/stream`.
+- A camera password does not belong in `configs/frigate/config.yml`, which is in Git. Type it on the
+  settings page. It is kept in the volume `arivien-settings` and in the configuration of Frigate.
 - The certificate is self-signed, so the browser warns. Put your own at
   `certs/server.crt` and `certs/server.key`.
 
@@ -194,14 +194,18 @@ To do on each customer site:
 
 ## 4.8 Semantics and policies
 
+Cameras, areas, hours and times come from the settings page. The files here are the base below them:
+ontology, classes, limits and words. They hold all zones only until somebody saves on the screen.
+
 1. Change a file in `semantics/`, and **raise its `version`**.
 2. A new zone goes into three files: `zones.yaml` (class, hours), `kg.rdf.ttl` (where it is) and
    `glossary.ttl` (other words for it). Then `make kg-infer`.
 3. `make semantics-validate shacl-check test-golden rag-eval`. Files that disagree are refused.
-4. `docker compose --profile core restart arivien-normalizer arivien-semantic-validator arivien-harness arivien-rag-indexer arivien-rag`
+4. Nothing else: `arivien-settings` notices the change within five seconds, checks it, and the services
+   take it. Files with a mistake are not used, and the page System says so.
 
-The guardrails read the files for each event, the normalizer only at its start. Until step
-4 they can differ. Each alert carries the version that the guardrails used.
+Each alert carries the version that the guardrails used. `+s7` in it means: with version 7 of the
+settings from the screen.
 
 `policies/policy.json` lists tools with their risk, and events that always need a person.
 Check with `make policy-check`, then `docker compose --profile core restart opa`. When the file and the
@@ -255,8 +259,8 @@ is in use.
 ## 4.11 Backup/restore
 
 - A backup is made when the last one is older than a day, inside the volume `backup`. It holds
-  both databases, `semantics/`, `policies/`, `configs/` and `site-docs/`. Each copy is checked.
-- **It holds raw camera messages, which can contain names.** Protect it.
+  both databases, the settings with users and camera passwords, `semantics/`, `policies/`, `configs/` and `site-docs/`. Each copy is checked.
+- **It holds camera passwords, and raw camera messages, which can contain names.** Protect it.
 - Not included: the index for questions, which is built again after a restore, video, `secrets/`, `certs/`, `.env`, Prometheus and Grafana data.
 
 ```bash
@@ -278,11 +282,13 @@ docker cp "$(docker compose --profile core ps -q arivien-store)":/backup ./backu
 | Normalizer restarts again and again | Mistake in `semantics/` | `docker compose --profile core logs arivien-normalizer` |
 | No alert, decision is `suppress` | A rule failed | Query below |
 | No alert, decision is `hold` | Zone unknown, no score, broken file, full disk | Query below |
-| No event at all | Camera off, or no zone in Frigate | Frigate at port 8444 |
-| "Phone messages do not arrive" on the screen | Internet, topic or token | `make phone-test` shows the reason |
+| No event at all | Camera off, or no area drawn | Pages Cameras and Areas |
+| Nobody can sign in | Password forgotten | `make user LOGIN=admin ROLE=admin` |
+| 502 everywhere | `arivien-settings` is down, so nobody is let in | `docker compose --profile core logs arivien-settings` |
+| "Phone messages do not arrive" on the screen | Internet, topic or token | Page Phone alerts, "Send a test" |
 | 502 in the browser | `obs` or `frigate` is not running | `make up-full` |
 | Alert `MessagesQuarantined` | Frigate sends something that nobody can read, often after an update | `make quarantine` shows message and reason |
-| A second person caused no alert | The cooldown of 30 seconds at the same place | `cooldown_s: 0` in `semantics/thresholds.yaml` |
+| A second person caused no alert | The cooldown of 30 seconds at the same place | Page System, "Pause between equal alerts" |
 | "... could not be judged" on the screen | Events are held | `make trace EVENT=...` shows the reason |
 | `arivien-semantic-validator` restarts | Files in `semantics/` or `policies/` disagree | Its log names both places |
 | "The question service does not answer" | `arivien-rag` is down or its index is old | [06-rag.md](06-rag.md#11-failure-modes-and-operations) |
@@ -304,8 +310,10 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `health` | Waits up to 90 s until all are healthy |
 | `smoke`, `acceptance` | Tests on the running stack |
 | `test`, `test-golden` | Rust tests. Without `cargo` they run in a container |
+| `install`, `install NETWORK=1` | Installs a site, also for other computers in the network |
+| `settings-test` | Settings, users and Home Assistant on the running stack |
 | `phone`, `phone-test` | Connects a phone, sends a test |
-| `user LOGIN=name` | New login, or new password for it |
+| `user LOGIN=name ROLE=guard` | New login, or new password for it. `admin`, `guard` or `viewer` |
 | `audit` | Checks the signatures of all answers |
 | `backup`, `restore` | See 4.11 |
 | `policy-check` | Checks and tests the Rego policies |

@@ -5,7 +5,7 @@ use event_store::{
     bus::Bus,
     env, env_num,
     gates::{tool_ld, Gates},
-    now, telemetry, web, Store, TOPIC_PHONE, TOPIC_REMINDER,
+    now, telemetry, web, Store, TOPIC_PHONE, TOPIC_REMINDER, TOPIC_WAITING,
 };
 use serde_json::{json, Value};
 use std::io::Read;
@@ -48,6 +48,7 @@ fn main() {
     let bus = Bus::connect(SERVICE, &[TOPIC_PHONE]);
     let mut phone = Value::Null;
     let mut next_check = 0.0;
+    let (mut told, mut next_word) = (None, 0.0);
     loop {
         if let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(1)) {
             while let Some(m) = bus.next(Duration::ZERO) {
@@ -62,6 +63,10 @@ fn main() {
         next_check = now() + 5.0;
         if let Ok(waiting) = store.waiting_count() {
             telemetry::set("human_approval_pending", waiting.into());
+            if told != Some(waiting) || now() > next_word {
+                let _ = bus.send(TOPIC_WAITING, &json!({ "waiting": waiting }));
+                (told, next_word) = (Some(waiting), now() + 60.0);
+            }
         }
         if remind_after > 0.0 {
             let due = store.due_reminders(now() - REMIND_NO_LONGER_AFTER_S, now() - remind_after).unwrap_or_default();
@@ -80,7 +85,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
     let mut body = String::new();
     let readable = request.as_reader().take(10_000).read_to_string(&mut body).is_ok();
     let header = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map_or("", |h| h.value.as_str()).to_string();
-    let (proxy_key, person) = (header("X-Arivien-Proxy"), header("X-Arivien-User"));
+    let (proxy_key, person, role) = (header("X-Arivien-Proxy"), header("X-Arivien-User"), header("X-Arivien-Role"));
     let (method, url) = (request.method().to_string(), request.url().to_string());
     // The approval is the id of the alert that the person answered. Both gates look again.
     let allowed = |event: &event_store::NormalizedEvent, tool: &str| {
@@ -100,6 +105,8 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
             path: url.split('?').next().unwrap_or("/"),
             proxy_key: &proxy_key,
             person: &person,
+            role: &role,
+            query: url.split_once('?').map_or("", |u| u.1),
             from_page: header("X-Arivien-Action") == "1" && readable,
             body: &body,
         },
@@ -109,7 +116,8 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
         &Neighbours { ask: &ask, allowed: &allowed },
     );
     let (status, kind, text) = match reply {
-        Reply::Page(html) => (200, "text/html; charset=utf-8", html.to_string()),
+        Reply::File(kind, text) => (200, kind, text.to_string()),
+        Reply::Csv(text) => (200, "text/csv; charset=utf-8", text),
         Reply::Json(status, v) => {
             telemetry::count("human_interventions_total", f64::from(u8::from(v["intervention"].is_object())));
             (status, "application/json", v.to_string())
@@ -125,7 +133,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"),
     ] {
         response.add_header(Header::from_bytes(name, value).expect("fixed header"));
     }

@@ -18,7 +18,7 @@ RUN apt-get update \
  && install -d -o arivien -g arivien -m 0750 /data /raw /backup /index /pictures
 COPY --from=build /arivien-redactor /usr/local/bin/arivien-redactor
 USER arivien
-ARG VERSION=0.5.0
+ARG VERSION=0.6.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-redactor" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 # The service answers its own health question.

@@ -18,10 +18,27 @@ topic write arivien/alerts/notify
 user arivien-console
 topic read arivien/status/phone
 topic write arivien/alerts/reminder
+topic write arivien/status/waiting
 
 user arivien-notifier
 topic read arivien/alerts/#
 topic write arivien/status/phone
+
+topic read arivien/settings/test
+
+# The settings page: hears whether messages arrive, and asks for a test.
+user arivien-settings
+topic read arivien/status/phone
+topic read arivien/status/home
+topic write arivien/settings/test
+
+# Finished alerts for Home Assistant
+user arivien-home
+topic read arivien/alerts/pending
+topic read arivien/alerts/notify
+topic read arivien/status/waiting
+topic read arivien/settings/test
+topic write arivien/status/home
 
 user arivien-gateway
 topic read arivien/alerts/pending

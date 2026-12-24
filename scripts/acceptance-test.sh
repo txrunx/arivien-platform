@@ -111,7 +111,7 @@ echo "PASS  the measurements of the design are there"
 login="admin:$(cat secrets/caddy_admin)"
 picture() { curl -sk --max-time 10 "$@" "https://127.0.0.1:8443/camera/blurred/$run-person" | wc -c | tr -d ' '; }
 expect "the screen shows the blurred picture" "$(picture -u "$login")" "$blurred"
-expect "and not without a login" "$(picture)" 0
+expect "and not without a login" "$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' "https://127.0.0.1:8443/camera/blurred/$run-person")" 401
 question() { curl -sk --max-time 10 -u "$login" -H 'Content-Type: application/json' -H 'X-Arivien-Action: 1' -d "{\"question\":\"$1\"}" https://127.0.0.1:8443/api/ask; }
 for _ in $(seq 1 25); do [ "$(inside GET arivien-rag 8080 /health | grep -c '"ok":true')" = 1 ] && case $(question "person in the loading bay after midnight") in *$run-night*) break ;; esac; sleep 1; done
 night_answer=$(question "person in the loading bay after midnight")

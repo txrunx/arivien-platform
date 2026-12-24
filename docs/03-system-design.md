@@ -1,6 +1,6 @@
 # Arivien Platform: system design
 
-**Covers:** how each part works, in version 0.5.0, as it is in this repository. **Does not cover:**
+**Covers:** how each part works, in version 0.6.0, as it is in this repository. **Does not cover:**
 installation ([04-local-setup.md](04-local-setup.md)) and questions in detail ([06-rag.md](06-rag.md)).
 **Later** means planned, with a seam in the code, and not running today. The state of everything:
 [00-coverage.md](00-coverage.md).
@@ -23,7 +23,9 @@ installation ([04-local-setup.md](04-local-setup.md)) and questions in detail ([
 | `frigate-normalizer` | `arivien-normalizer` | Only reader of `frigate/events` | `lib.rs` |
 | `guardrail-engine` | `arivien-guardrails` | Pass, suppress, hold or abstain | `lib.rs` |
 | `harness` | `arivien-harness` | Bounded agent loop, tool policy, routing | `lib.rs`, `hermes.rs`, `policy.rs`, `tools.rs`, `audit.rs` |
-| `console` | `arivien-console` | Approval screen, signed answers, reminders | `lib.rs`, page in `page.html` |
+| `console` | `arivien-console` | Approval screen, signed answers, reminders | `lib.rs`, page in `page.html`, `app.js`, `setup.js` |
+| `settings` | `arivien-settings` | Login, users, settings page, makes the files of the other services. With `--finder` it looks for cameras | `lib.rs`, `model.rs`, `render.rs`, `auth.rs`, `qr.rs`, `find.rs` |
+| `home` | `arivien-home` | Alerts for Home Assistant | `lib.rs` |
 | `notifier` | `arivien-notifier` | Phone messages through ntfy and Telegram | `lib.rs` |
 | `redactor` | `arivien-redactor` | Blurs pictures, asks a vision model about them | `lib.rs` |
 | `gateway` | `arivien-gateway` | Sends what the gate lets through to a cloud | `lib.rs` |
@@ -101,7 +103,10 @@ All use SQLite in WAL mode.
 | `arivien/alerts/pending` | `arivien-harness` | operator, `arivien-notifier` | Alert that a person must decide |
 | `arivien/alerts/notify` | `arivien-harness` | operator, `arivien-notifier` | Alert for information |
 | `arivien/alerts/reminder` | `arivien-console` | operator, `arivien-notifier` | Pending alert without an answer |
-| `arivien/status/phone` | `arivien-notifier` | operator, `arivien-console` | `ok`, `off` or `failing` with the reason |
+| `arivien/status/phone` | `arivien-notifier` | operator, `arivien-console`, `arivien-settings` | `ok`, `off` or `failing` with the reason |
+| `arivien/status/home` | `arivien-home` | `arivien-settings` | The same for Home Assistant |
+| `arivien/status/waiting` | `arivien-console` | `arivien-home` | How many alerts wait |
+| `arivien/settings/test` | `arivien-settings` | `arivien-notifier`, `arivien-home` | Send a test |
 
 Every client has its own password, and `configs/mosquitto/acl` limits it to these
 topics. So "only the normalizer reads `frigate/events`" is enforced by the broker.
@@ -418,17 +423,21 @@ The results of the last run are in [TEST_RESULTS.md](../TEST_RESULTS.md).
 | `arivien-guardrails` | `arivien/guardrails` | core | core, obs | `arivien-store` | same | 128 MB |
 | `arivien-harness` | `arivien/harness` | core | core, obs | `arivien-store` | same | 128 MB |
 | `arivien-console` | `arivien/console` | core | core, front, obs | `arivien-store` | same | 128 MB |
-| `arivien-notifier` | `arivien/notifier` | core | core, obs, cloud-egress | | same | 128 MB |
+| `arivien-settings` | `arivien/settings` | core | core, front, pictures, find, obs | `arivien-settings`, `arivien-semantics`, `arivien-frigate`, `arivien-phone`, `arivien-home` | Answers `/health` | 128 MB |
+| `arivien-finder` | `arivien/settings` | core | find, lan | | Answers `/health` | 64 MB |
+| `arivien-home` | `arivien/home` | core | core, obs, lan | `arivien-home`, read-only | Process runs and heard the broker within a minute | 64 MB |
+| `arivien-notifier` | `arivien/notifier` | core | core, obs, cloud-egress | `arivien-phone`, read-only | same | 128 MB |
 | `arivien-redactor` | `arivien/redactor` | core | core, pictures, obs | `arivien-pictures` | Answers `/health` | 256 MB |
 | `arivien-model` | `caddy:2.11.9` | agent | core, edge | | Answers `/health` | 128 MB |
 | `arivien-gateway` | `arivien/gateway` | cloud-gateway | core, obs, cloud-egress | | Process runs and heard the broker within a minute | 128 MB |
 | `arivien-store` | `arivien/normalizer` | core | none | `arivien-store`, `arivien-raw`, `rag-index`, `backup` | Database answers, last backup worked | 128 MB |
-| `frigate` | `frigate:0.18.4` | frigate | edge, pictures | `frigate-config`, `frigate-media` | API version | `FRIGATE_MEMORY`, 4 GB |
+| `frigate` | `frigate:0.18.4` | frigate | edge, pictures | `frigate-config`, `frigate-media`, `arivien-frigate` | API version | `FRIGATE_MEMORY`, 4 GB |
 | `otel-collector` | `opentelemetry-collector-contrib:0.167.0` | obs | obs | | Config check only | 256 MB |
 | `prometheus` | `prometheus:v3.17.0` | obs | obs | `prometheus-data` | `promtool check healthy` | 1 GB |
 | `grafana` | `grafana:13.4.1` | obs | obs | `grafana-data` | API health | 768 MB |
 | `caddy` | `caddy:2.11.9` | core | edge, front, obs | `caddy-data` | Admin API | 128 MB |
 | `mock-camera` | `eclipse-mosquitto:2.0.23` | dev | core | | Process | 128 MB |
+| `home-stub` | `eclipse-mosquitto:2.0.23` | dev | lan | | Process | 128 MB |
 | `phone-stub` | `eclipse-mosquitto:2.0.23` | dev | cloud-egress | | Process | 128 MB |
 | `site-stub` | `caddy:2.11.9` | dev | core, pictures, cloud-egress | | Answers `/api/version` | 128 MB |
 | `mosquitto-sub` | `eclipse-mosquitto:2.0.23` | dev | core | | Process | 128 MB |
@@ -440,22 +449,26 @@ Measured with no load: all Arivien services together use less than 40 MB. Frigat
 
 A language model is not in the Compose file: it runs in its own server, and `arivien-model` is the only
 way to it. Left out for now: `arivien-kg` and `arivien-vector` (profile `knowledge`), and a profile `edge`.
-The plan also names the volumes `opa-bundle`, `semantics-data` and `shacl-data`. Here the folders
-`policies` and `semantics` are mounted read-only, so what runs is always what is in Git.
+The plan also names the volumes `opa-bundle`, `semantics-data` and `shacl-data`. Here `policies` is
+mounted read-only. The services read their meaning from the volume `arivien-semantics`, which
+`arivien-settings` makes from the folder `semantics` and the settings of the customer. See
+[7.9](07-settings.md#79-how-a-change-is-applied).
 
 ## 3.14 Secrets and config inventory
 
 | File | Used by | In Git |
 |---|---|---|
-| `secrets/arivien-normalizer`, `-guardrails`, `-harness`, `-console`, `-notifier`, `-gateway` | That service, for MQTT | no |
-| `secrets/console_proxy_key` | Caddy and console | no |
+| `secrets/arivien-normalizer`, `-guardrails`, `-harness`, `-console`, `-notifier`, `-settings`, `-home`, `-gateway` | That service, for MQTT | no |
+| `secrets/console_proxy_key` | Caddy, console and settings | no |
 | `secrets/approval_key` | Signature of answers. Keep a copy: without it old answers cannot be checked | no |
 | `secrets/model_key` | `arivien-model` and the model server | no |
 | `ca.crt`, `site.crt`, `site.key` in `CLOUD_DIR` | `arivien-gateway`, for mTLS | no |
 | `secrets/phone.json` | Topic or token for phone messages | no |
 | `secrets/frigate`, `secrets/operator`, `secrets/mock-camera` | Frigate, people, tests | no |
 | `secrets/mosquitto_users` | Broker, hashed passwords | no |
-| `secrets/caddy_admin`, `secrets/caddy_users` | Login for screen and dashboards, plain and hashed | no |
+| `secrets/caddy_admin` | First password of `admin`. Does not count any more after somebody chose another | no |
+| `secrets/frigate_proxy_key` | Caddy and Frigate | no |
+| Volume `arivien-settings` | Users (PBKDF2), cameras with passwords, history of settings | no |
 | `secrets/grafana_admin` | Grafana administrator | no |
 | `certs/server.crt`, `certs/server.key` | Broker port 8883, Caddy | no |
 | `.env` | Settings without secrets | no, example is |

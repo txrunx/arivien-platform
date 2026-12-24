@@ -33,6 +33,7 @@ fn main() {
     telemetry::zero("arivien_events_total", "result", &["emitted", "insufficient_evidence", "duplicate", "not_sent", "malformed"]);
     telemetry::zero("arivien_store_errors_total", "service", &[SERVICE]);
     telemetry::serve_metrics();
+    event_store::semantics::restart_on_change(SERVICE, env("SEMANTICS_DIR", "/semantics"));
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
     let (keep, keep_raw) = (env_num("RETAIN_DAYS", 0.0), env_num("RAW_RETAIN_DAYS", 30.0));
     let mut next_cleaning = 0.0;

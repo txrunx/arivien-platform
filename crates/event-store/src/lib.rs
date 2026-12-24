@@ -27,6 +27,12 @@ pub const TOPIC_NOTIFY: &str = "arivien/alerts/notify";
 pub const TOPIC_REMINDER: &str = "arivien/alerts/reminder";
 /// Whether phone messages arrive. Written by the notifier, shown by the console.
 pub const TOPIC_PHONE: &str = "arivien/status/phone";
+/// Whether Home Assistant is reached. Written by arivien-home.
+pub const TOPIC_HOME: &str = "arivien/status/home";
+/// How many alerts wait for an answer. Written by the console.
+pub const TOPIC_WAITING: &str = "arivien/status/waiting";
+/// Somebody pressed "Send a test" in the settings.
+pub const TOPIC_TEST: &str = "arivien/settings/test";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,6 +41,9 @@ pub enum EventType {
     PotentialConcealment,
     Loitering,
     VehicleDwell,
+    /// Somebody or a vehicle in an area that only reports: an entrance, a counter, a car park.
+    PersonEntered,
+    VehicleEntered,
     PersonPresence,
     Unclassified,
 }
@@ -227,6 +236,8 @@ pub fn title(event_type: &str) -> &'static str {
         "potential_concealment" => "Long stay at valuable goods",
         "loitering" => "Person stays for a long time",
         "vehicle_dwell" => "Vehicle waits at the dock",
+        "person_entered" => "Person came in",
+        "vehicle_entered" => "Vehicle came in",
         _ => "New alert",
     }
 }
@@ -402,6 +413,47 @@ impl Store {
         rows.collect()
     }
 
+    /// The numbers of a time span, in steps of `step` seconds. One object counts once in
+    /// each area, however long it stayed.
+    pub fn report(&self, from: f64, to: f64, step: f64) -> rusqlite::Result<Value> {
+        let rows = |sql: &str, names: &[&str]| -> rusqlite::Result<Vec<Value>> {
+            let mut q = self.db.prepare(sql)?;
+            let used = q.parameter_count();
+            let all = params![from, to, step];
+            let found = q.query_map(&all[..used], |r| {
+                let one =
+                    names.iter().enumerate().map(|(i, n)| Ok((n.to_string(), sql_value(r.get(i)?)))).collect::<rusqlite::Result<serde_json::Map<_, _>>>()?;
+                Ok(Value::Object(one))
+            })?;
+            found.collect()
+        };
+        let span = "e.started_at>=?1 AND e.started_at<?2 AND e.status='emitted' AND e.event_type NOT IN ('unclassified','person_presence')";
+        let by_area = rows(
+            &format!("SELECT e.zone, e.event_type, COUNT(*), SUM(COALESCE(d.decision,'')='pass'), CAST((e.started_at-?1)/?3 AS INTEGER) FROM events e LEFT JOIN decisions d USING(event_key) WHERE {span} GROUP BY 1,2,5"),
+            &["area", "event_type", "count", "alerts", "step"],
+        )?;
+        let answers = rows(
+            "SELECT p.verdict, COUNT(*), AVG(p.decided_at-a.created_at) FROM alerts a JOIN approvals p USING(event_key) WHERE a.created_at>=?1 AND a.created_at<?2 GROUP BY 1",
+            &["verdict", "count", "seconds"],
+        )?;
+        let alerts = rows(
+            "SELECT COUNT(*), COALESCE(SUM(topic='arivien/alerts/pending'),0) FROM alerts WHERE created_at>=?1 AND created_at<?2",
+            &["all", "needed_answer"],
+        )?;
+        Ok(serde_json::json!({"from": from, "to": to, "step": step, "rows": by_area, "answers": answers, "alerts": alerts.first()}))
+    }
+
+    /// Every event of a time span with its decision and answer, oldest first.
+    pub fn event_rows(&self, from: f64, to: f64) -> rusqlite::Result<Vec<Vec<Value>>> {
+        let mut q = self.db.prepare(
+            "SELECT strftime('%Y-%m-%d %H:%M:%S', e.started_at, 'unixepoch'), json_extract(e.payload,'$.duration_s'), e.event_type, e.zone, e.camera, json_extract(e.payload,'$.label'),
+               json_extract(e.payload,'$.score'), d.decision, json_extract(d.payload,'$.reason'), p.verdict, p.person, json_extract(p.payload,'$.note')
+             FROM events e LEFT JOIN decisions d USING(event_key) LEFT JOIN approvals p USING(event_key) WHERE e.started_at>=?1 AND e.started_at<?2 ORDER BY e.started_at LIMIT 100000",
+        )?;
+        let rows = q.query_map(params![from, to], |r| (0..12).map(|i| Ok(sql_value(r.get(i)?))).collect())?;
+        rows.collect()
+    }
+
     /// Kept for questions: the search index reads it.
     pub fn save_caption(&self, key: &str, text: &str, model: &str) -> rusqlite::Result<()> {
         self.db.execute("INSERT OR REPLACE INTO captions VALUES(?1,?2,?3,?4)", params![key, text, model, now()])?;
@@ -533,6 +585,16 @@ impl Store {
                 |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
             )
             .optional()
+    }
+}
+
+fn sql_value(v: rusqlite::types::Value) -> Value {
+    use rusqlite::types::Value as Sql;
+    match v {
+        Sql::Null | Sql::Blob(_) => Value::Null,
+        Sql::Integer(n) => n.into(),
+        Sql::Real(n) => n.into(),
+        Sql::Text(t) => t.into(),
     }
 }
 

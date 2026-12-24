@@ -13,7 +13,7 @@ FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin arivien
 COPY --from=build /arivien-semantic-validator /usr/local/bin/arivien-semantic-validator
 USER arivien
-ARG VERSION=0.5.0
+ARG VERSION=0.6.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-semantic-validator" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/arivien-semantic-validator", "--health"]

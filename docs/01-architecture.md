@@ -1,6 +1,6 @@
 # Arivien Platform: architecture
 
-**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.5.0.
+**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.6.0.
 **Does not cover:** details of each part ([03-system-design.md](03-system-design.md)) and what is
 missing ([00-coverage.md](00-coverage.md)). **Later** means planned and not running today.
 
@@ -57,11 +57,14 @@ flowchart TB
       watch["otel-collector, prometheus, grafana<br/>L4 observability"]
     end
     console["arivien-console<br/>approval screen"]
+    settings["arivien-settings<br/>login, users, settings"]
+    home["arivien-home"]
     notifier["arivien-notifier<br/>gate, phone messages"]
     caddy["caddy<br/>TLS and login"]
   end
   person([Person])
   phone([Phone, over ntfy or Telegram])
+  ha([Home Assistant])
   cam --> frigate --> mqtt
   mqtt -->|frigate/events| norm -->|normalized| guard -->|guarded| harness
   sem --> norm & guard
@@ -77,6 +80,9 @@ flowchart TB
   harness -->|pending, notify| notifier --> phone --> person
   store --> console -->|reminder| notifier
   caddy --> console -->|"Ask"| rag
+  caddy -->|"who is it?"| settings -->|cameras, areas| frigate
+  settings -->|rules, hours| sem
+  harness -->|pending, notify| home --> ha
   norm & guard & harness -.-> watch
   person --> caddy --> watch
 ```
@@ -177,15 +183,21 @@ Numbers 1 to 15 are from version 0.2, the others from 0.4 and later.
 | 25 | A policy names the main versions of the definitions it was written for | A zone with a new meaning must not keep old permissions | Somebody has to change a number after each main version |
 | 26 | JSON Schema files are written by hand and compared with real records in tests | They can be read without Rust, and cannot become wrong unnoticed | Two places to change |
 | 27 | A text about a picture can add a person, never remove one | The model is wrong too often to calm anybody | Some alerts wait for a person without need |
+| 28 | Settings are made on the screen, and every other file is made from them | A customer cannot edit YAML in four places, and one source cannot disagree with itself | A change of cameras starts Frigate again, about half a minute without detection |
+| 29 | Own login service in front of everything, asked by Caddy | Roles, sign-out and one login for screen, recorder and dashboards | When it does not answer, nobody comes in |
+| 30 | Home Assistant only hears about alerts | An answer needs a person with a login. A home network proves nothing | Answering from Home Assistant is not possible |
+| 31 | The camera search runs alone, without secrets | It is the only part of the settings that reaches the network of the customer | One more small service |
 
 ## 1.7 Network and trust boundaries
 
 | Network | Members | Internet |
 |---|---|---|
 | `arivien-edge` | `frigate`, `mosquitto`, `caddy`, `arivien-model` | Yes, Frigate must reach cameras |
-| `arivien-pictures` | `frigate`, `arivien-redactor` | No |
+| `arivien-pictures` | `frigate`, `arivien-redactor`, `arivien-settings` | No |
 | `arivien-core` | `mosquitto`, five pipeline services, `arivien-redactor`, `arivien-gateway`, `arivien-model`, `arivien-semantic-validator`, `opa`, `arivien-rag`, test services | No |
-| `arivien-front` | `caddy`, `arivien-console` | No |
+| `arivien-front` | `caddy`, `arivien-console`, `arivien-settings` | No |
+| `arivien-find` | `arivien-settings`, `arivien-finder` | No |
+| `arivien-lan` | `arivien-finder`, `arivien-home`; `home-stub` in tests | Yes, they must reach the network of the customer |
 | `arivien-obs` | all Rust services, `otel-collector`, `prometheus`, `grafana`, `caddy` | No |
 | `arivien-cloud-egress` | `arivien-notifier`, `arivien-gateway`; `phone-stub`, `site-stub` in tests | Yes |
 
@@ -199,6 +211,7 @@ needs a network that is not internal.
 | Picture to agent, screen and model | `arivien-redactor` gives out blurred pictures only |
 | Decision to action | Shapes, OPA and an approval by a person |
 | Question to data | OPA scope rule. `arivien-rag` sees the index, not the event store |
-| Site to people | Caddy with TLS and a login |
+| Site to people | Caddy with TLS, `arivien-settings` with login and roles |
+| Site to Home Assistant | One direction. Names of areas and cameras and the blurred picture, with a password and without TLS |
 | Site to phone service | `cloud_gate`: an allow-list. Zone and camera only with `PHONE_DETAILS=on` |
 | Site to cloud | The same gate, then mTLS. Off by default |

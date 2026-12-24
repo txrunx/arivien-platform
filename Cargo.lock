@@ -121,7 +121,7 @@ checksum = "6e4de3bc4ea267985becf712dc6d9eed8b04c953b3fcfb339ebc87acd9804901"
 
 [[package]]
 name = "console"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "hmac",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "event-store"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "frigate-normalizer"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "serde_json",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "rustls",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "guardrail-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "serde_json",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "harness"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "frigate-normalizer",
@@ -397,6 +397,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest",
+]
+
+[[package]]
+name = "home"
+version = "0.6.0"
+dependencies = [
+ "event-store",
+ "rumqttc",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
@@ -639,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "notifier"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "serde",
@@ -792,7 +803,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rag"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -824,7 +835,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "redactor"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "event-store",
@@ -949,7 +960,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "semantic-validator"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "event-store",
  "oxjsonld",
@@ -1013,6 +1024,24 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "settings"
+version = "0.6.0"
+dependencies = [
+ "base64",
+ "chrono-tz",
+ "event-store",
+ "ring",
+ "semantic-validator",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tempfile",
+ "tiny_http",
+ "ureq",
 ]
 
 [[package]]

@@ -47,6 +47,7 @@ fn main() {
     let pause = Duration::from_secs_f64(env_num("RAG_INDEX_EVERY_S", 10.0).max(1.0));
     let keep_questions = env_num("RAG_KEEP_QUESTIONS_DAYS", 30.0) * 86400.0;
     if !once {
+        event_store::semantics::restart_on_change(SERVICE, dir.clone());
         telemetry::log(SERVICE, "info", "starting", json!({"version": version}));
         telemetry::serve_metrics();
     }

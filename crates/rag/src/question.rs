@@ -307,7 +307,7 @@ impl Question {
 }
 
 fn event_type(concept: &str) -> Option<String> {
-    let known = ["UnauthorizedPresence", "PotentialConcealment", "Loitering", "VehicleDwell", "PersonPresence"];
+    let known = ["UnauthorizedPresence", "PotentialConcealment", "Loitering", "VehicleDwell", "PersonEntered", "VehicleEntered", "PersonPresence"];
     known.contains(&concept).then(|| {
         let mut out = String::new();
         for c in concept.chars() {

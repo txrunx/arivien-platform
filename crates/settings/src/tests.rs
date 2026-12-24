@@ -1,0 +1,233 @@
+use super::*;
+use event_store::semantics::Semantics;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::Arc;
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+const FIRST: &str = "first-password";
+
+#[derive(Clone, Default)]
+struct Fake {
+    refuses: Arc<AtomicBool>,
+    restarts: Arc<AtomicU32>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Recorder for Fake {
+    fn save(&self, _: &str) -> Saved {
+        if self.refuses.load(Relaxed) {
+            Saved::Refused("Line 3: no".into())
+        } else {
+            Saved::Yes
+        }
+    }
+    fn restart(&self) -> bool {
+        self.restarts.fetch_add(1, Relaxed);
+        true
+    }
+    fn stats(&self) -> Option<Value> {
+        Some(json!({"cameras": {"gate": {"camera_fps": 5.0}}, "service": {"uptime": 100}}))
+    }
+    fn probe(&self, address: &str) -> Result<Value, String> {
+        self.asked.lock().unwrap().push(address.into());
+        if address.contains("wrong") {
+            return Ok(json!({"stdout": {}, "stderr": ["method DESCRIBE failed: 401 Unauthorized"]}));
+        }
+        Ok(json!({"stdout": {"streams": [{"codec_name": "aac"}, {"codec_name": "h264", "width": 1920, "height": 1080}]}}))
+    }
+    fn picture(&self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(vec![0xff, 0xd8, 0xff])
+    }
+    fn onvif(&self, _: &str, _: u16, _: &str, _: &str) -> Result<Value, String> {
+        Ok(json!({"success": true, "manufacturer": "Test", "rtsp_candidates": [{"uri": "rtsp://admin:pw@192.168.1.20/stream1"}]}))
+    }
+}
+
+fn places(dir: &Path) -> Places {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let sub = |n: &str| {
+        let p = dir.join(n);
+        fs::create_dir_all(&p).unwrap();
+        p
+    };
+    Places {
+        own: sub("own"),
+        base_semantics: root.join("semantics"),
+        policies: root.join("policies"),
+        base_frigate: root.join("configs/frigate/config.yml"),
+        base_phone: dir.join("no-phone.json"),
+        semantics: sub("semantics"),
+        frigate: sub("frigate"),
+        phone: sub("phone"),
+        home: sub("home"),
+    }
+}
+
+fn app(dir: &Path, fake: &Fake) -> App {
+    App::open(places(dir), FIRST, KEY.into(), false, Box::new(fake.clone()), Box::new(|_| Ok(json!({"found": []}))), Box::new(|_| true)).unwrap()
+}
+
+fn ask(a: &App, method: &str, path: &str, role: &str, body: &Value) -> (u16, Value) {
+    let body = body.to_string();
+    let r = a.handle(&Request { method, path, body: &body, proxy_key: KEY, person: "admin", role, from_page: true, ..Request::default() });
+    (r.status, serde_json::from_str(&r.body).unwrap_or_default())
+}
+
+fn with_camera(a: &App) -> Value {
+    let mut s = ask(a, "GET", "/settings/api/state", "admin", &Value::Null).1["settings"].clone();
+    s["site"]["name"] = json!("Plant 1");
+    s["cameras"] = json!([{"name": "Gate", "address": "rtsp://192.168.1.20/a", "user": "admin", "password": "pw-of-camera", "areas": [
+        {"name": "Store", "kind": "closed", "points": [[0, 0], [1, 0], [1, 1]], "seconds": 10}]}]);
+    s
+}
+
+#[test]
+fn a_new_site_runs_with_the_files_until_somebody_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let a = app(dir.path(), &fake);
+    let current = dir.path().join("semantics/current");
+    assert!(Semantics::load(&current).unwrap().known_zone("stock_room"));
+    assert!(!dir.path().join("phone/phone.json").exists());
+
+    let s = with_camera(&a);
+    let (status, said) = ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 0, "settings": s, "what": "Camera Gate added"}));
+    assert_eq!((status, &said["revision"], &said["restarting"]), (200, &json!(1), &json!(true)), "{said}");
+    let now = Semantics::load(&current).unwrap();
+    assert!(now.known_zone("store") && !now.known_zone("stock_room") && now.version().starts_with("zones-1.2.0+s1"));
+    assert_eq!(fs::read_to_string(dir.path().join("home/home.json")).unwrap().matches("\"name\":\"Store\"").count(), 1);
+    assert_eq!(ask(&a, "GET", "/settings/api/status", "viewer", &Value::Null).1["cameras"]["gate"], "live");
+
+    // After a restart everything is the same.
+    let again = app(dir.path(), &fake);
+    let state = ask(&again, "GET", "/settings/api/state", "admin", &Value::Null).1;
+    assert_eq!((&state["revision"], &state["managed"], &state["history"][0]["what"]), (&json!(1), &json!(true), &json!("Camera Gate added")));
+    assert!(!state.to_string().contains("pw-of-camera"));
+}
+
+#[test]
+fn what_is_refused_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let a = app(dir.path(), &fake);
+    let s = with_camera(&a);
+    let save = |revision: u64, s: &Value| ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": revision, "settings": s}));
+    fake.refuses.store(true, Relaxed);
+    let (status, said) = save(0, &s);
+    assert!(status == 422 && said["error"].as_str().unwrap().contains("Line 3"), "{said}");
+    fake.refuses.store(false, Relaxed);
+    let mut bad = s.clone();
+    bad["cameras"][0]["areas"][0]["seconds"] = json!(1);
+    assert_eq!(save(0, &bad).1["problems"][0]["field"], "cameras.0.areas.0.seconds");
+    assert!(Semantics::load(dir.path().join("semantics/current")).unwrap().known_zone("stock_room"));
+    assert_eq!(fake.restarts.load(Relaxed), 0);
+    assert_eq!(save(0, &s).0, 200);
+    assert_eq!(save(0, &s).0, 409, "somebody was faster");
+}
+
+#[test]
+fn a_change_that_is_not_about_cameras_leaves_them_running_and_can_be_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let a = app(dir.path(), &fake);
+    ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 0, "settings": with_camera(&a)}));
+    let mut s = ask(&a, "GET", "/settings/api/state", "admin", &Value::Null).1["settings"].clone();
+    s["phone"] = json!({"way": "ntfy", "details": true});
+    let (status, said) = ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 1, "settings": s}));
+    assert_eq!((status, &said["restarting"], fake.restarts.load(Relaxed)), (200, &json!(false), 1), "{said}");
+    let phone: Value = serde_json::from_str(&fs::read_to_string(dir.path().join("phone/phone.json")).unwrap()).unwrap();
+    assert!(phone["ntfy"]["topic"].as_str().unwrap().len() == 32 && phone["ntfy"]["server"] == PUBLIC_NTFY && phone["details"] == true);
+    assert!(ask(&a, "GET", "/settings/api/state", "admin", &Value::Null).1["phone_qr"].as_str().unwrap().starts_with("<svg"));
+    assert_eq!(ask(&a, "POST", "/settings/api/back", "admin", &json!({"revision": 1})).0, 200);
+    let state = ask(&a, "GET", "/settings/api/state", "admin", &Value::Null).1;
+    assert_eq!(
+        (&state["revision"], &state["settings"]["phone"]["way"], &state["settings"]["cameras"][0]["has_password"]),
+        (&json!(3), &json!("off"), &json!(true))
+    );
+}
+
+#[test]
+fn only_an_administrator_sees_and_changes_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    for role in ["guard", "viewer"] {
+        assert_eq!(ask(&a, "GET", "/settings/api/state", role, &Value::Null).0, 403);
+        assert_eq!(ask(&a, "POST", "/settings/api/save", role, &json!({})).0, 403);
+        assert_eq!(ask(&a, "GET", "/settings/api/public", role, &Value::Null).0, 200);
+    }
+    assert_eq!(ask(&a, "GET", "/settings/api/public", "", &Value::Null).0, 401);
+    let forged = Request { method: "GET", path: "/settings/api/state", role: "admin", person: "admin", proxy_key: "guess", ..Request::default() };
+    assert_eq!(a.handle(&forged).status, 401);
+    let other_site = Request { method: "POST", path: "/settings/api/save", role: "admin", person: "admin", proxy_key: KEY, ..Request::default() };
+    assert_eq!(a.handle(&other_site).status, 403);
+}
+
+#[test]
+fn the_door_sends_people_to_the_login_and_programs_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let check = |host: &str, accept: &str, cookie: &str| {
+        a.handle(&Request {
+            method: "GET",
+            path: "/auth/check",
+            proxy_key: KEY,
+            accept,
+            cookie,
+            wanted_host: host,
+            wanted_path: "/d/x?a=1",
+            ..Request::default()
+        })
+    };
+    assert_eq!(check("pc:8443", "*/*", "").status, 401);
+    let to = |r: Reply| r.headers.into_iter().find(|h| h.0 == "Location").unwrap().1;
+    assert_eq!(to(check("pc:8443", "text/html", "")), "/login?to=/d/x%3Fa%3D1");
+    assert_eq!(to(check("pc:8445", "text/html", "")), "https://pc:8443/login?to=:8445/d/x%3Fa%3D1");
+    let body = json!({"name": "admin", "password": FIRST}).to_string();
+    let r = a.handle(&Request { method: "POST", path: "/login/in", proxy_key: KEY, from_page: true, body: &body, ..Request::default() });
+    let cookie = &r.headers[0].1;
+    assert!(cookie.contains("HttpOnly; Secure; SameSite=Lax"));
+    let value = cookie.split(['=', ';']).nth(1).unwrap();
+    let ok = check("pc:8443", "*/*", value);
+    assert_eq!((ok.status, ok.headers), (200, vec![("X-Arivien-User", "admin".to_string()), ("X-Arivien-Role", "admin".to_string())]));
+}
+
+#[test]
+fn a_camera_is_tried_before_it_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let a = app(dir.path(), &fake);
+    ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 0, "settings": with_camera(&a)}));
+    let test = |c: Value| ask(&a, "POST", "/settings/api/test-camera", "admin", &json!({"camera": c}));
+    let (_, good) = test(json!({"id": "gate", "name": "", "address": "rtsp://192.168.1.20/a", "user": "admin"}));
+    assert!(good["ok"] == true && good["streams"][0]["width"] == 1920 && good["picture"].as_str().unwrap().starts_with("data:image/jpeg"), "{good}");
+    assert_eq!(fake.asked.lock().unwrap().last().unwrap(), "rtsp://admin:pw-of-camera@192.168.1.20/a", "the stored password is used");
+    let (_, bad) = test(json!({"name": "x", "address": "rtsp://192.168.1.20/wrong"}));
+    assert_eq!(bad["message"], "The camera refuses the user name or the password.");
+    assert_eq!(test(json!({"name": "x", "address": "/etc/passwd"})).0, 400);
+    let (_, found) = ask(&a, "POST", "/settings/api/onvif", "admin", &json!({"host": "192.168.1.20", "user": "admin", "password": "pw"}));
+    assert_eq!(found["streams"], json!(["rtsp://192.168.1.20/stream1"]));
+}
+
+#[test]
+fn every_ready_setup_can_be_saved() {
+    let list: Value = serde_json::from_str(include_str!("industries.json")).unwrap();
+    for i in list.as_array().unwrap() {
+        let areas: Vec<_> = i["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                let mut a = a.clone();
+                a.as_object_mut().unwrap().remove("why").unwrap();
+                a["points"] = json!([[0, 0], [1, 0], [1, 1]]);
+                a
+            })
+            .collect();
+        let s = json!({"site": {"name": i["name"], "industry": i["id"], "timezone": "Asia/Kolkata", "hours": i["hours"]}, "cameras": [{"name": "c", "address": "rtsp://10.0.0.1/", "areas": areas}]});
+        let mut s = model::from_screen(s).unwrap();
+        s.complete(&Settings::default());
+        assert!(s.problems().is_empty(), "{}: {:?}", i["id"], s.problems());
+        let (dir, root) = (tempfile::tempdir().unwrap(), Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        render::semantics(&s, &root.join("semantics"), &root.join("policies"), dir.path(), 1).unwrap();
+    }
+}

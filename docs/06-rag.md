@@ -416,4 +416,4 @@ Metrics: `rag_queries_total`, `rag_abstain_total`, `rag_citations_total`,
 | Services | `crates/rag/src/bin/` |
 | Settings and sentences | `semantics/rag/` |
 | Scope rule | `policies/rego/retrieval_scope.rego` |
-| Screen | tab "Ask" in `crates/console/src/page.html` |
+| Screen | tab "Ask" in `crates/console/src/app.js` |

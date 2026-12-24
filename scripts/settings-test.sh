@@ -1,0 +1,94 @@
+#!/bin/sh
+# Settings, users and Home Assistant on the running stack, through the same door as a
+# browser. The settings from before come back at the end. Takes about a minute.
+set -eu
+cd "$(dirname "$0")/.."
+core="docker compose --profile core"
+base=https://127.0.0.1:8443
+now=$(date +%s)
+run=$now.$$
+dir=$(mktemp -d)
+sql() { $core exec -T arivien-store sqlite3 /data/arivien.db ".timeout 5000" "$1"; }
+in_settings() { $core exec -T arivien-settings "$@"; }
+expect() { [ "$2" = "$3" ] && echo "PASS  $1" || { echo "FAIL  $1: got '$2', expected '$3'"; exit 1; }; }
+has() { case $2 in *"$3"*) echo "PASS  $1" ;; *) echo "FAIL  $1: no '$3' in: $(printf %s "$2" | head -c 400)"; exit 1 ;; esac; }
+# LOGIN METHOD-OR-BODY PATH: the login is name:password, or - for none
+as() {
+  who=$1 body=$2 path=$3
+  [ "$who" = - ] || set -- -u "$who"
+  [ "$who" != - ] || set --
+  [ "$body" = GET ] || set -- "$@" -H 'Content-Type: application/json' -H 'X-Arivien-Action: 1' -d "$body"
+  curl -sk --max-time 30 "$@" "$base$path"
+}
+value() { sed -n "s/.*\"$1\":\([^,}]*\).*/\1/p" | head -1; }
+wait_text() { # what, command, text
+  for _ in $(seq 1 30); do case $(eval "$2") in *"$3"*) echo "PASS  $1"; return ;; esac; sleep 1; done
+  echo "FAIL  $1: no '$3' in: $(eval "$2" | head -c 400)"; exit 1
+}
+
+in_settings tar -C /settings -cf - . > "$dir/before.tar"
+restore() {
+  $core stop -t 3 arivien-settings >/dev/null 2>&1 || true
+  $core run --rm -T --no-deps --entrypoint sh arivien-settings -c 'find /settings -mindepth 1 -delete; tar -C /settings -xf -' < "$dir/before.tar" 2>/dev/null
+  $core run --rm -T --no-deps --entrypoint sh arivien-settings -c '[ -e /settings/settings.json ] || rm -f /phone/phone.json /home-assistant/home.json' </dev/null 2>/dev/null
+  $core start arivien-settings >/dev/null 2>&1
+  docker compose --profile dev rm -sfv home-stub >/dev/null 2>&1
+  rm -rf "$dir"
+}
+trap restore EXIT
+
+# A login of its own, so that this works on a site where admin has another password.
+out=$(in_settings /usr/local/bin/arivien-settings --add-user tester admin)
+admin="tester:$(printf %s "$out" | sed -n 's/.*password \([^ ]*\).*/\1/p')"
+$core restart -t 3 arivien-settings >/dev/null 2>&1
+wait_text "a login made at the computer works" 'as "$admin" GET /settings/api/public' '"person":"tester"'
+docker compose --profile dev up -d --wait --no-deps home-stub >/dev/null 2>&1
+
+# ---- who may do what ----
+has "no settings without a login" "$(as - GET /settings/api/state)" "Sign in first"
+as "$admin" '{"name":"looker","password":"looker-test-1","role":"viewer"}' /settings/api/users >/dev/null
+has "somebody who only looks sees no settings" "$(as looker:looker-test-1 GET /settings/api/state)" "Only an administrator"
+has "and cannot answer an alert" "$(as looker:looker-test-1 '{"alert_id":"x","verdict":"approved"}' /api/decide)" "not answer"
+forged=$(curl -sk --max-time 10 -u looker:looker-test-1 -H 'X-Arivien-Role: admin' -H 'X-Arivien-User: admin' $base/settings/api/state)
+has "a forged header changes nothing" "$forged" "Only an administrator"
+as "$admin" '{"do":"remove","name":"looker"}' /settings/api/users >/dev/null
+has "a removed user is out" "$(as looker:looker-test-1 GET /settings/api/public)" "Sign in first"
+
+# ---- settings ----
+revision=$(as "$admin" GET /settings/api/state | value revision)
+settings() { # seconds of the area
+  printf '{"revision":%s,"what":"test","settings":{"site":{"name":"Test plant","industry":"pharma","timezone":"Asia/Kolkata","hours":[]},"cameras":[{"name":"Test camera","address":"rtsp://192.0.2.1/a","user":"u","password":"pw-of-the-camera","areas":[{"name":"Test store","kind":"closed","points":[[0,0],[1,0],[1,1]],"seconds":%s},{"name":"Test door","kind":"counted","points":[[0,0],[0.5,0],[0.5,1]],"seconds":5}]}],"home":{"on":true,"host":"home-stub","port":1883}}}' "$revision" "$1"
+}
+has "a wrong value is refused with its field" "$(as "$admin" "$(settings 1)" /settings/api/save)" "cameras.0.areas.0.seconds"
+has "good settings are saved" "$(as "$admin" "$(settings 8)" /settings/api/save)" '"revision":'
+has "not when somebody else was faster" "$(as "$admin" "$(settings 9)" /settings/api/save)" "Somebody else"
+case $(as "$admin" GET /settings/api/state) in *pw-of-the-camera*) echo "FAIL  the password of a camera is shown"; exit 1 ;; esac
+echo "PASS  the password of a camera is never shown again"
+has "Frigate gets the camera with its area" "$(in_settings cat /frigate/config.yml)" '"test_store"'
+wait_text "the services take the new rules by themselves" '$core logs --no-log-prefix --tail 5 arivien-normalizer' "+s$((revision + 1))"
+for s in arivien-normalizer arivien-guardrails arivien-semantic-validator; do
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' "$($core ps -q $s)")" = healthy ]; do sleep 1; done
+done
+
+# ---- an alert in the new area, and what Home Assistant gets ----
+heard() { docker compose --profile dev exec -T home-stub mosquitto_sub -v -t '#' -W 2 2>/dev/null || true; }
+wait_text "Arivien says that Home Assistant is connected" 'as "$admin" GET /settings/api/status' '"home":{"state":"ok"'
+docker compose --profile dev exec -T home-stub mosquitto_sub -v -t 'arivien/#' -W 25 > "$dir/heard" 2>/dev/null &
+listener=$!
+sleep 1
+printf '%s\n' "$run-seven person test_store 7 $((now - 30)) 0.9 test_camera" "$run-nine person test_store 9 $((now - 90)) 0.9 test_camera" "$run-door person test_door 9 $((now - 200)) 0.9 test_camera" |
+  docker compose --profile core --profile dev run --rm -T --no-deps mock-camera past 2>/dev/null
+decision() { sql "SELECT decision FROM decisions WHERE event_id='$run-$1'"; }
+wait_text "9 seconds in an area with 8 are an alert" 'decision nine' pass
+wait_text "7 seconds are none" 'decision seven' suppress
+wait_text "an area that only counts gives no alert" 'decision door' suppress
+wait_text "the report counts the visit" 'as "$admin" GET "/api/report?from=$((now - 3600))&to=$((now + 3600))"' '"area":"test_door"'
+wait_text "the area goes on in Home Assistant" 'cat "$dir/heard"' "/area/test_store ON"
+found=$(heard)
+has "Home Assistant finds the area by itself" "$found" "/area_test_store/config"
+has "and gets the last alert" "$found" "Person in a closed area: Test store"
+kill $listener 2>/dev/null || true
+
+has "a change can be taken back" "$(as "$admin" "{\"revision\":$((revision + 1))}" /settings/api/back)" "\"revision\":$((revision + 2))"
+sql "DELETE FROM alerts WHERE event_key LIKE '$run%'; DELETE FROM decisions WHERE event_key LIKE '$run%'; DELETE FROM events WHERE event_key LIKE '$run%'"
+echo "SETTINGS TEST PASSED"

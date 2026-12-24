@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in to Arivien</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23122326'/><path d='M7 24 16 7l9 17' fill='none' stroke='%238fe3d2' stroke-width='3'/><circle cx='16' cy='20' r='3' fill='%238fe3d2'/></svg>">
+<link rel="stylesheet" href="/login/login.css">
+<main>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#122326"/><path d="M7 24 16 7l9 17" fill="none" stroke="#8fe3d2" stroke-width="3"/><circle cx="16" cy="20" r="3" fill="#8fe3d2"/></svg>
+  <h1>Sign in to Arivien</h1>
+  <form id="form">
+    <label for="name">Name</label>
+    <input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <label class="stay"><input id="stay" type="checkbox"> Stay signed in on this device for 30 days</label>
+    <p id="error" role="alert" hidden></p>
+    <button id="go">Sign in</button>
+  </form>
+  <p class="help">Forgot your password? An administrator can give you a new one under Users.</p>
+</main>
+<script src="/login/login.js"></script>
+</html>

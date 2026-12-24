@@ -26,9 +26,10 @@ x-rust-env: &rust-env
   TZ: ${TZ:-Asia/Kolkata}
   MQTT_HOST: mosquitto
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  SEMANTICS_DIR: /semantics/current
 
 x-build-args: &build-args
-  VERSION: ${ARIVIEN_VERSION:-0.5.0}
+  VERSION: ${ARIVIEN_VERSION:-0.6.0}
   COMMIT: ${ARIVIEN_COMMIT:-unknown}
 
 services:
@@ -54,9 +55,9 @@ services:
   arivien-normalizer:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/frigate-normalizer/Dockerfile, args: *build-args }
-    depends_on: { mosquitto: { condition: service_healthy } }
+    depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
     environment:
       <<: *rust-env
@@ -66,7 +67,7 @@ services:
       RETAIN_DAYS: ${RETAIN_DAYS:-0}
       RAW_RETAIN_DAYS: ${RAW_RETAIN_DAYS:-30}
     volumes:
-      - ./semantics:/semantics:ro
+      - arivien-semantics:/semantics:ro   # made by arivien-settings from ./semantics
       - arivien-store:/data
       - arivien-raw:/raw            # raw camera messages: only here and in the backup
     secrets: [mqtt_normalizer]
@@ -75,11 +76,13 @@ services:
   arivien-semantic-validator:
     <<: *service
     profiles: [core]
-    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/semantic-validator/Dockerfile, args: *build-args }
+    depends_on: { arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
+    environment: *rust-env
     volumes:
-      - ./semantics:/semantics:ro
+      - arivien-semantics:/semantics:ro   # made by arivien-settings from ./semantics
       - ./policies:/policies:ro
 
   # Is it allowed? Answers questions only: system_authz.rego refuses every change.
@@ -100,7 +103,7 @@ services:
   arivien-guardrails:
     <<: *service
     profiles: [core]
-    image: arivien/guardrails:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/guardrails:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/guardrail-engine/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-semantic-validator: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -109,14 +112,14 @@ services:
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_guardrails
       MIN_DURATION_S: ${MIN_DURATION_S:-}
     volumes:
-      - ./semantics:/semantics:ro
+      - arivien-semantics:/semantics:ro   # made by arivien-settings from ./semantics
       - arivien-store:/data
     secrets: [mqtt_guardrails]
 
   arivien-harness:
     <<: *service
     profiles: [core]
-    image: arivien/harness:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/harness:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/harness/Dockerfile, args: *build-args }
     depends_on:
       mosquitto: { condition: service_healthy }
@@ -143,7 +146,7 @@ services:
   arivien-redactor:
     <<: *service
     profiles: [core]
-    image: arivien/redactor:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/redactor:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/redactor/Dockerfile, args: *build-args }
     networks: [arivien-core, arivien-pictures, arivien-obs]
     mem_limit: 256m
@@ -163,14 +166,14 @@ services:
   arivien-rag:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/rag/Dockerfile, args: *build-args }
     depends_on: { opa: { condition: service_healthy }, arivien-rag-indexer: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
     mem_limit: 512m
     environment: *rust-env
     volumes:
-      - ./semantics:/semantics:ro
+      - arivien-semantics:/semantics:ro   # made by arivien-settings from ./semantics
       - ./policies:/policies:ro
       - rag-index:/index
 
@@ -178,7 +181,7 @@ services:
   arivien-rag-indexer:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.6.0}
     command: ["/usr/local/bin/arivien-rag-indexer"]
     depends_on: { arivien-guardrails: { condition: service_healthy } }
     networks: [arivien-obs]
@@ -188,7 +191,7 @@ services:
       RAG_INDEX_EVERY_S: ${RAG_INDEX_EVERY_S:-10}
       RAG_KEEP_QUESTIONS_DAYS: ${RAG_KEEP_QUESTIONS_DAYS:-30}
     volumes:
-      - ./semantics:/semantics:ro
+      - arivien-semantics:/semantics:ro   # made by arivien-settings from ./semantics
       - ./policies:/policies:ro
       - ./site-docs:/site-docs:ro
       - arivien-store:/data
@@ -200,11 +203,60 @@ services:
       retries: 3
       start_period: 20s
 
+  # Login, users and the settings page. It makes the files that the others read, and is the
+  # only service that knows the passwords of the cameras, besides Frigate.
+  arivien-settings:
+    <<: *service
+    profiles: [core]
+    image: arivien/settings:${ARIVIEN_VERSION:-0.6.0}
+    build: { context: ., dockerfile: crates/settings/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy } }
+    networks: [arivien-core, arivien-front, arivien-pictures, arivien-find, arivien-obs]
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_settings
+      FRIGATE_URL: ${FRIGATE_URL:-http://frigate:5000}
+    volumes:
+      - ./semantics:/base/semantics:ro
+      - ./policies:/policies:ro
+      - ./configs/frigate/config.yml:/base/frigate/config.yml:ro   # hardware of this computer
+      - arivien-settings:/settings
+      - arivien-semantics:/semantics
+      - arivien-frigate:/frigate
+      - arivien-phone:/phone
+      - arivien-home:/home-assistant
+    secrets: [mqtt_settings, console_proxy_key, caddy_admin, phone]
+
+  # Looks for cameras when somebody presses "Find cameras". It reaches the network of the
+  # customer, so it holds no secret and meets no other service than the settings.
+  arivien-finder:
+    <<: *service
+    profiles: [core]
+    image: arivien/settings:${ARIVIEN_VERSION:-0.6.0}
+    command: ["/usr/local/bin/arivien-settings", "--finder"]
+    networks: [arivien-find, arivien-lan]
+    mem_limit: 64m
+
+  # Alerts for Home Assistant, over the MQTT broker that Home Assistant uses.
+  arivien-home:
+    <<: *service
+    profiles: [core]
+    image: arivien/home:${ARIVIEN_VERSION:-0.6.0}
+    build: { context: ., dockerfile: crates/home/Dockerfile, args: *build-args }
+    depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
+    networks: [arivien-core, arivien-obs, arivien-lan]
+    mem_limit: 64m
+    environment:
+      <<: *rust-env
+      MQTT_PASSWORD_FILE: /run/secrets/mqtt_home
+    volumes: ["arivien-home:/home-assistant:ro"]
+    secrets: [mqtt_home]
+
   # The approval screen. Reached only through Caddy, which checks the login.
   arivien-console:
     <<: *service
     profiles: [core]
-    image: arivien/console:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/console:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/console/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-front, arivien-obs]
@@ -220,10 +272,11 @@ services:
   arivien-notifier:
     <<: *service
     profiles: [core]
-    image: arivien/notifier:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/notifier:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/notifier/Dockerfile, args: *build-args }
-    depends_on: { mosquitto: { condition: service_healthy } }
+    depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
+    volumes: ["arivien-phone:/phone:ro"]
     environment:
       <<: *rust-env
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_notifier
@@ -251,7 +304,7 @@ services:
   arivien-gateway:
     <<: *service
     profiles: [cloud-gateway]
-    image: arivien/gateway:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/gateway:${ARIVIEN_VERSION:-0.6.0}
     build: { context: ., dockerfile: crates/gateway/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
@@ -265,7 +318,7 @@ services:
   arivien-store:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.5.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.6.0}
     depends_on: { arivien-normalizer: { condition: service_healthy } }
     network_mode: none
     command: ["sh", "/scripts/backup.sh", "loop"]
@@ -279,6 +332,7 @@ services:
       - ./policies:/site/policies:ro
       - ./configs:/site/configs:ro
       - ./site-docs:/site/site-docs:ro
+      - arivien-settings:/settings            # cameras, areas, users
       - arivien-store:/data
       - arivien-raw:/raw
       - rag-index:/index
@@ -298,17 +352,17 @@ services:
     mem_limit: ${FRIGATE_MEMORY:-4g}
     stop_grace_period: 30s
     shm_size: ${FRIGATE_SHM:-256mb}     # about 64 MB for each 1080p camera
-    depends_on: { mosquitto: { condition: service_healthy } }
+    depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-edge, arivien-pictures]
-    environment: { TZ: "${TZ:-Asia/Kolkata}" }
+    environment: { TZ: "${TZ:-Asia/Kolkata}", CONFIG_FILE: /arivien/config.yml }
     volumes:
-      - ./configs/frigate/config.yml:/config/config.yml:ro
+      - arivien-frigate:/arivien            # config.yml, made by the settings page
       - frigate-config:/config
       - frigate-media:/media/frigate
       - { type: tmpfs, target: /tmp/cache, tmpfs: { size: 1000000000 } }
     # Hardware help, if the computer has it:
     # devices: ["/dev/dri/renderD128:/dev/dri/renderD128", "/dev/bus/usb:/dev/bus/usb"]
-    secrets: [{ source: mqtt_frigate, target: FRIGATE_MQTT_PASSWORD }]
+    secrets: [{ source: mqtt_frigate, target: FRIGATE_MQTT_PASSWORD }, { source: frigate_proxy_key, target: FRIGATE_PROXY_KEY }]
     logging: *logging
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/api/version"]
@@ -383,8 +437,8 @@ services:
     profiles: [core]
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     cap_add: [NET_BIND_SERVICE]
+    depends_on: { arivien-settings: { condition: service_healthy } }
     networks: [arivien-edge, arivien-front, arivien-obs]
-    environment: { CAMERAS: "${CAMERAS:-}" }   # shown live on the approval screen
     ports:
       - "${EDGE_BIND:-127.0.0.1}:8443:8443"   # approval screen
       - "${EDGE_BIND:-127.0.0.1}:8444:8444"   # Frigate
@@ -393,7 +447,7 @@ services:
       - ./configs/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - { type: tmpfs, target: /config }
-    secrets: [caddy_users, console_proxy_key, tls_crt, tls_key]
+    secrets: [console_proxy_key, frigate_proxy_key, tls_crt, tls_key]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
       interval: 15s
@@ -416,6 +470,15 @@ services:
     healthcheck: { test: ["CMD", "pgrep", "sh"], interval: 30s }
 
   # Answers like ntfy and prints what it got: docker compose logs phone-stub
+  # A pretend Home Assistant: only its MQTT broker, open, in the network of the customer
+  home-stub:
+    <<: *dev
+    entrypoint: ["sh", "-c", "printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/m.conf && exec mosquitto -c /tmp/m.conf"]
+    command: []
+    networks: [arivien-lan]
+    secrets: []
+    healthcheck: { test: ["CMD", "pgrep", "mosquitto"], interval: 5s }
+
   phone-stub:
     <<: *dev
     entrypoint: ["sh", "/scripts/phone-stub.sh"]
@@ -449,7 +512,9 @@ networks:
   arivien-core: { internal: true }       # no way out
   arivien-obs: { internal: true }        # no way out
   arivien-pictures: { internal: true }   # Frigate and the redactor
-  arivien-front: { internal: true }      # Caddy and the approval screen
+  arivien-front: { internal: true }      # Caddy, the approval screen and the settings
+  arivien-find: { internal: true }       # the settings and the camera finder
+  arivien-lan: {}                        # the network of the customer: camera finder, Home Assistant
   arivien-cloud-egress: {}               # phone messages, arivien-gateway
 
 volumes:
@@ -464,6 +529,11 @@ volumes:
   grafana-data:
   backup:
   caddy-data:
+  arivien-settings:     # cameras with passwords, users: only arivien-settings and the backup
+  arivien-semantics:    # these four are made by arivien-settings
+  arivien-frigate:
+  arivien-phone:
+  arivien-home:
 
 secrets:                                 # made by scripts/init-secrets.sh
   mosquitto_users: { file: ./secrets/mosquitto_users }
@@ -472,18 +542,21 @@ secrets:                                 # made by scripts/init-secrets.sh
   mqtt_harness: { file: ./secrets/arivien-harness }
   mqtt_console: { file: ./secrets/arivien-console }
   mqtt_notifier: { file: ./secrets/arivien-notifier }
+  mqtt_settings: { file: ./secrets/arivien-settings }
+  mqtt_home: { file: ./secrets/arivien-home }
   mqtt_gateway: { file: ./secrets/arivien-gateway }
   model_key: { file: ./secrets/model_key }
   cloud_ca: { file: "${CLOUD_DIR:-./secrets/cloud}/ca.crt" }        # these three come with the cloud
   cloud_cert: { file: "${CLOUD_DIR:-./secrets/cloud}/site.crt" }
   cloud_key: { file: "${CLOUD_DIR:-./secrets/cloud}/site.key" }
   console_proxy_key: { file: ./secrets/console_proxy_key }
+  frigate_proxy_key: { file: ./secrets/frigate_proxy_key }
   approval_key: { file: ./secrets/approval_key }
   phone: { file: ./secrets/phone.json }
   mqtt_frigate: { file: ./secrets/frigate }
   mqtt_operator: { file: ./secrets/operator }
   mqtt_mock_camera: { file: ./secrets/mock-camera }
   grafana_admin: { file: ./secrets/grafana_admin }
-  caddy_users: { file: ./secrets/caddy_users }
+  caddy_admin: { file: ./secrets/caddy_admin }   # the first password of admin
   tls_crt: { file: ./certs/server.crt }
   tls_key: { file: ./certs/server.key }

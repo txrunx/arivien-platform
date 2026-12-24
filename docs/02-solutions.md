@@ -19,12 +19,12 @@ long, and why you got it. A person decides everything that matters. Video stays 
 
 You can also ask: "What happened last night?" The answer names its sources.
 
-Version 0.5 covers the way from camera message to a person's answer. It is **not ready for
-customers yet**: see 2.4.
+Version 0.6 covers the way from camera message to a person's answer, and is installed and set up on
+the screen. **No customer has used it yet**: start with a trial at one site, see 2.4.
 
 ## 2.2 Capability matrix with autonomy levels
 
-| Capability | Autonomy | v0.5 |
+| Capability | Autonomy | v0.6 |
 |---|---|---|
 | Ignore animals, short visits and weak detections | Automate | Works |
 | Alert for people in restricted zones | Augment: a person decides | Works |
@@ -42,6 +42,8 @@ customers yet**: see 2.4.
 | Show what other cameras saw at the same time | Automate | Works, by time only |
 | Choose the steps, write a short summary | Augment | Works with a small local model, off by default |
 | Create a ticket | Augment: after approval | Works, inside Arivien |
+| Count visits for each area and hour, file for Excel | Automate | Works, to compare hours and days |
+| Switch on lamps and sirens through Home Assistant | Automate, in Home Assistant | Works with an MQTT broker, not tried with a real Home Assistant |
 | Open doors, delete video, accuse a person | Human-Only | Denied |
 
 ## 2.3 Per-vertical use cases
@@ -54,8 +56,11 @@ customers yet**: see 2.4.
 | Warehouse | Person in a closed area | `unauthorized_presence` | Zone class `restricted` |
 | Healthcare | Person in the medicine store | `unauthorized_presence` | Zone class `restricted`, no cloud |
 | Factory | Person in a machine zone | `unauthorized_presence` | Zone class `restricted`. **Not a safety device** |
+| Pharma | Person in the narcotics store or the compounding room | `unauthorized_presence` | Ready setup "Pharma plant". **Not validated for GMP or 21 CFR Part 11** |
+| Mall | Person behind the shops after closing, visitors at the entrance | `unauthorized_presence`, counted visits | Ready setup "Shopping mall or shop" |
 | Home | Somebody stays at the door | `loitering` | Zone class `public` |
 
+All of this is chosen on the screen, see [7.4](07-settings.md#74-ready-setups).
 A zone can have opening hours: people inside them are normal, outside them they are an alert.
 The detector knows people, vehicles and animals. Uniforms, helmets and goods need other models.
 
@@ -83,7 +88,7 @@ visits and other ignored events cannot be asked for. How it works and how good i
 - No cloud video.
 - No promise of accuracy before a test on site.
 
-Missing before a customer can use it: a test with real cameras on a site, also of the blurred
+Missing before a customer can rely on it: a test with real cameras on a site, also of the blurred
 pictures. The whole list: [00-coverage.md](00-coverage.md).
 
 ## 2.5 Operating model for SMB
@@ -92,7 +97,7 @@ pictures. The whole list: [00-coverage.md](00-coverage.md).
 |---|---|---|
 | Owner or shift lead | Answers alerts on the screen, "It is real" or "False alarm" | When they come |
 | Owner or shift lead | Looks at the dashboard: services, held events | Daily, 1 minute |
-| Installer | Cameras, zones, thresholds, one week of trial | Once |
+| Installer | `scripts/install.sh`, then cameras, areas, hours, phone and users on the screen, two weeks of trial | Once |
 | Installer | Updates, copy of backups, restore test | Every quarter |
 | Arivien | New versions, golden set, policies | Per release |
 
@@ -115,7 +120,7 @@ database. False alarms are the best source for new golden-set cases.
 
 | Tier | Contains | State |
 |---|---|---|
-| Local | One site, no cloud, dashboards on site | Pipeline works, see 2.4 |
+| Local | One site, no cloud, dashboards on site | Ready for a trial, see 2.4 |
 | Local + overview | Also selected metadata in the cloud | **Later** |
 | Several sites | Overview of all sites | **Later** |
 

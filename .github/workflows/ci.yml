@@ -28,5 +28,6 @@ jobs:
       - run: make health
       - run: make smoke
       - run: make acceptance
+      - run: make settings-test
       - if: failure()
         run: docker compose --profile '*' logs --tail 100
