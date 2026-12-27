@@ -35,8 +35,8 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | [Semantic shell](#semantic-shell) | 7 | 0 | 0 | 0 | 0 |
 | [L4 Data, security, observability](#l4-data-security-observability) | 5 | 0 | 0 | 0 | 2 |
 | [PS Production system](#ps-production-system) | 10 | 2 | 1 | 0 | 5 |
-| [UI Settings and daily use](#ui-settings-and-daily-use) | 7 | 3 | 0 | 0 | 1 |
-| **All 128** | **88** | **19** | **1** | **0** | **20** |
+| [UI Settings and daily use](#ui-settings-and-daily-use) | 10 | 6 | 0 | 0 | 1 |
+| **All 134** | **91** | **22** | **1** | **0** | **20** |
 
 ## L0 Scope and policy
 
@@ -58,7 +58,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Raw payload kept apart | L1 | implemented | `Store::open_raw`, volume `arivien-raw` | - | - | - |
 | Labels resolved through the SKOS glossary | L1 | implemented | `semantics/glossary.ttl`, `crates/event-store/src/glossary.rs` | - | - | - |
 | Snapshot and clip references | L1 | partial | alert fields `picture` and `caption`, `make acceptance` | Only a blurred picture is named. Clips have no reference, because a clip is not blurred | Blur clips, picture by picture | `crates/redactor`, `NormalizedEvent::redacted_snapshot_ref` |
-| A real camera through Frigate | L1 | partial | `compose.webcam.yml`, `scripts/webcam.py`, tried by hand with Frigate 0.18.4, line 13 in `TEST_RESULTS.md` | One webcam for a short time, and a photo in place of a camera. No network camera, no customer site | A trial of two weeks with one camera on site | `configs/frigate/config.yml` |
+| A real camera through Frigate | L1 | partial | `compose.webcam.yml`, `scripts/webcam.py`, tried by hand with Frigate 0.18.4, line 24 in `TEST_RESULTS.md` | One webcam for a short time, and a photo in place of a camera. No network camera, no customer site | A trial of two weeks with one camera on site | `configs/frigate/config.yml` |
 | Reading files that people attach | L1 | deferred | - | Site documents are read. Pictures and mail that people send are not, because nobody could blur or check them first | When a customer needs it | `site-docs/` |
 
 ## KP-1 Semantic layer
@@ -226,9 +226,15 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Ready setups for industries | UI | implemented | `crates/settings/src/industries.json`, test `every_ready_setup_can_be_saved` | - | - | - |
 | History of settings and a way back | UI | implemented | `make settings-test` | - | - | - |
 | Users with roles, one login for everything | UI | implemented | `crates/settings/src/auth.rs`, `make settings-test` | - | - | - |
-| Phone connected with a code | UI | implemented | `crates/settings/src/qr.rs`, read back with the QR reader of OpenCV, line 21 in `TEST_RESULTS.md` | - | - | - |
+| Phone connected with a code | UI | implemented | `crates/settings/src/qr.rs`, read back with the QR reader of OpenCV, line 20 in `TEST_RESULTS.md` | - | - | - |
 | Home Assistant | UI | partial | `crates/home`, `make settings-test` against a pretend broker | Not tried with a real Home Assistant. The connection is not encrypted | Connect a real one | `crates/home/src/lib.rs` |
 | Reports and a file for Excel | UI | implemented | `Store::report`, test `the_report_counts_and_the_spreadsheet_runs_no_formula` | - | - | - |
+| Live video in the browser | UI | partial | `crates/console/src/app.js`, `configs/caddy/Caddyfile`, tried by hand with a webcam stream | No network camera and no camera with H.265 was here | Try both at the first site | `crates/settings/src/render.rs` |
+| Recordings by day and time | UI | partial | `crates/console/src/film.js`, tried by hand with a webcam stream | The form for Safari was not tried | Open the page on an iPhone | `crates/console/src/film.js` |
+| Animals and things as a rule of an area | UI | implemented | test `animals_and_things_count_only_where_somebody_asked_for_them` | - | - | - |
+| Questions about what gave no alert | UI | implemented | test `what_led_to_no_alert_is_found_only_when_somebody_asks_for_it`, `make settings-test` | - | - | - |
+| Blurred picture on the phone, number of a Telegram chat found | UI | partial | tests in `crates/notifier/src/lib.rs` against a pretend service | Never sent to a real phone or to Telegram | Connect a real phone | `crates/notifier/src/lib.rs` |
+| Certificate of the site to trust, `http://` leads to `https://` | UI | implemented | `scripts/init-secrets.sh`, `make settings-test` | - | - | - |
 | Absence, protective clothing, machine state | UI | deferred | `docs/07-settings.md` 7.10 | Frigate reports what is there, not what is missing, and its model does not know clothing or machines | When a customer needs it, with a model of its own | `configs/frigate/config.yml` |
 
 ## Known deferred items
@@ -250,3 +256,4 @@ The largest gaps, in the order in which they help most:
 | 2026-12-23 | 0.4.0 | 63 | 7 | 5 | 9 | - | Semantic shell, OPA as a service, questions with sources, opening hours, retention, limits, repository files |
 | 2026-12-23 | 0.5.0 | 81 | 16 | 1 | 0 | 19 | Blurred pictures, planner for a local model, tickets, other cameras, cloud gateway, 200 golden cases, format check. JSON schemas, quarantine, abstain, cooldown, policy version check, failure attribution, tool order audit, interventions. Status `deferred`, and rows for wishes that had none |
 | 2026-12-24 | 0.6.0 | 88 | 19 | 1 | 0 | 20 | New layer UI: settings page, roles, areas drawn on the picture, ready setups, reports, Home Assistant |
+| 2026-12-27 | 0.7.0 | 91 | 22 | 1 | 0 | 20 | After the first reports of testers: live video, recordings, areas with up to 30 corners that count at once, animals and things, pictures on the phone, questions about ignored events, clear messages when something is not connected |

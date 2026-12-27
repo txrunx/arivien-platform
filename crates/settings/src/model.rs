@@ -66,6 +66,9 @@ pub struct Camera {
     pub record: bool,
     #[serde(default = "watch")]
     pub watch: BTreeSet<Watch>,
+    /// More things to look for, by the names of the detection model.
+    #[serde(default)]
+    pub things: BTreeSet<String>,
     /// Of the watched stream, from the test. Without it Frigate finds out by itself.
     #[serde(default)]
     pub size: Option<[u32; 2]>,
@@ -79,6 +82,20 @@ pub enum Watch {
     Person,
     Vehicle,
     Animal,
+}
+
+/// What the model that comes with Frigate can find besides people, vehicles and animals, and
+/// that somebody may want to know about. The words are in semantics/glossary.ttl too.
+pub const THINGS: [&str; 13] =
+    ["bicycle", "backpack", "handbag", "suitcase", "umbrella", "bottle", "cup", "knife", "scissors", "laptop", "cell phone", "book", "boat"];
+
+/// What counts in an area besides the main rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Also {
+    Vehicle,
+    Animal,
+    Thing,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,6 +112,8 @@ pub struct Area {
     #[serde(default)]
     pub open: Vec<String>,
     pub seconds: f64,
+    #[serde(default)]
+    pub also: BTreeSet<Also>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +225,9 @@ pub struct Phone {
     /// Also area, camera and duration
     #[serde(default)]
     pub details: bool,
+    /// Also the blurred picture
+    #[serde(default)]
+    pub pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,7 +363,7 @@ pub fn good_address(a: &str) -> Result<(), &'static str> {
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:[]".contains(c)) {
         return Err("The address has no computer name or number");
     }
-    if a.len() > 500 || a.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'`\\|<>,".contains(c)) {
+    if a.len() > 500 || a.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'`\\|<>,#".contains(c)) {
         return Err("The address has a letter that is not allowed");
     }
     Ok(())
@@ -359,6 +381,16 @@ fn good_host(host: &str) -> bool {
 pub fn surface(p: &[[f64; 2]]) -> f64 {
     let next = p.iter().cycle().skip(1);
     p.iter().zip(next).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>().abs() / 2.0
+}
+
+/// People leave out the start of an address, or write http for the screen, which speaks https.
+fn good_link(typed: &str) -> String {
+    let t = typed.trim().trim_end_matches('/');
+    match t.split_once("://") {
+        Some(("http", rest)) if rest.ends_with(":8443") => format!("https://{rest}"),
+        None if !t.is_empty() => format!("https://{t}"),
+        _ => t.into(),
+    }
 }
 
 impl Settings {
@@ -391,7 +423,7 @@ impl Settings {
         if self.home.id.is_empty() {
             self.home.id = if before.home.id.is_empty() { crate::auth::random(3) } else { before.home.id.clone() };
         }
-        self.link = self.link.trim().trim_end_matches('/').into();
+        self.link = good_link(&self.link);
     }
 
     /// Everything that is wrong, with the field it is about.
@@ -424,7 +456,8 @@ impl Settings {
                     check(good.is_ok(), at(field), good.err().unwrap_or_default());
                 }
             }
-            check(!c.watch.is_empty(), at("watch"), "Choose at least one thing to look for");
+            check(!c.watch.is_empty() || !c.things.is_empty(), at("watch"), "Choose at least one thing to look for");
+            check(c.things.iter().all(|t| THINGS.contains(&t.as_str())), at("things"), "The camera program does not know this thing");
             check(c.size.is_none_or(|[w, h]| (16..=8192).contains(&w) && (16..=8192).contains(&h)), at("size"), "This picture size cannot be right");
             check(c.areas.len() <= 20, at("areas"), "20 areas for one camera at most");
             for (j, a) in c.areas.iter().enumerate() {
@@ -463,7 +496,13 @@ impl Settings {
                     .split_once(':')
                     .is_some_and(|(a, b)| a.parse::<u64>().is_ok() && b.len() >= 20 && b.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
                 check(good, "phone.token".into(), "Paste the token that BotFather gave you");
-                check(self.phone.chat.trim_start_matches('-').parse::<u64>().is_ok(), "phone.chat".into(), "The number of the chat, for example 123456789");
+                // Empty: the token is new, and the number is looked for next.
+                let chat = &self.phone.chat;
+                check(
+                    chat.is_empty() || chat.trim_start_matches('-').parse::<u64>().is_ok(),
+                    "phone.chat".into(),
+                    "The number of the chat, for example 123456789",
+                );
             }
         }
         check(!self.home.on || good_host(&self.home.host), "home.host".into(), "The address of Home Assistant, for example 192.168.1.10");
@@ -556,6 +595,18 @@ pub mod tests {
     }
 
     #[test]
+    fn a_short_address_becomes_a_whole_one() {
+        for (typed, whole) in [
+            ("192.168.1.5:8443/", "https://192.168.1.5:8443"),
+            ("http://192.168.1.5:8443", "https://192.168.1.5:8443"),
+            ("http://box/arivien", "http://box/arivien"),
+            (" ", ""),
+        ] {
+            assert_eq!(good_link(typed), whole);
+        }
+    }
+
+    #[test]
     fn mistakes_name_their_field() {
         let wrong = |change: &dyn Fn(&mut Settings)| {
             let mut s = example();
@@ -569,9 +620,9 @@ pub mod tests {
         assert_eq!(wrong(&|s| s.cameras[0].areas[0].seconds = 2.0), ["cameras.0.areas.0.seconds"]);
         assert_eq!(wrong(&|s| s.cameras[0].areas[1].points = vec![[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]]), ["cameras.0.areas.1.points"]);
         assert_eq!(wrong(&|s| s.cameras[0].areas[1].hours = When::Own), ["cameras.0.areas.1.open"]);
-        assert_eq!(wrong(&|s| s.phone.way = Way::Telegram), ["phone.token", "phone.chat"]);
+        assert_eq!(wrong(&|s| s.phone.way = Way::Telegram), ["phone.token"]);
         assert_eq!(wrong(&|s| s.home.host = "http://x/".into()), ["home.host"]);
-        for a in ["/etc/passwd", "file:///etc/passwd", "exec:rm", "rtsp://", "rtsp://a b/", "rtsp://h/x|y", "concat:rtsp://h/"] {
+        for a in ["/etc/passwd", "file:///etc/passwd", "exec:rm", "rtsp://", "rtsp://a b/", "rtsp://h/x|y", "rtsp://h/x#video=raw", "concat:rtsp://h/"] {
             assert_eq!(wrong(&|s| s.cameras[1].address = a.into()), ["cameras.1.address"], "{a}");
         }
     }

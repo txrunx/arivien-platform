@@ -17,7 +17,16 @@
     <p id="error" role="alert" hidden></p>
     <button id="go">Sign in</button>
   </form>
-  <p class="help">Forgot your password? An administrator can give you a new one under Users.</p>
+  <details class="help"><summary>Signing in for the first time?</summary>
+    <p>The name is <b>admin</b>. The password was shown at the end of the installation. On the computer that runs Arivien, this shows it again:</p>
+    <pre>cat secrets/caddy_admin</pre>
+    <p>It has nothing to do with a database, a camera or Windows.</p></details>
+  <details class="help"><summary>Password forgotten?</summary>
+    <p>An administrator can give you a new one under Users. Nobody can sign in any more? On the computer that runs Arivien:</p>
+    <pre>sh scripts/add-user.sh admin admin</pre></details>
+  <details class="help"><summary>The browser says "not secure"</summary>
+    <p>The connection is encrypted. The browser only does not know this site, because no outside company vouches for a computer in your own network. You can go on.</p>
+    <p>No warning any more: <a href="/login/certificate.crt" download="arivien.crt">load the certificate</a> and add it to the trusted root certificates of this device. Do that only for a site that is yours.</p></details>
 </main>
 <script src="/login/login.js"></script>
 </html>

@@ -10,6 +10,7 @@ pub mod render;
 use auth::{random, save, Door, Person, Role};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use event_store::now;
+use event_store::semantics::Semantics;
 use model::{Camera, Problem, Settings, Way};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -33,6 +34,12 @@ pub enum Saved {
 pub trait Recorder: Send + Sync {
     fn save(&self, config: &str) -> Saved;
     fn restart(&self) -> bool;
+    /// Takes the areas from the saved file without a new start.
+    fn areas(&self, cameras: &[(String, Value)]) -> bool;
+    /// Pieces of video of one camera, oldest first.
+    fn recorded(&self, camera: &str, from: u64, to: u64) -> Result<Value, String>;
+    /// What was seen: also what is in the picture right now.
+    fn seen(&self, camera: &str, span: Option<(u64, u64)>) -> Result<Value, String>;
     fn stats(&self) -> Option<Value>;
     fn probe(&self, address: &str) -> Result<Value, String>;
     fn picture(&self, address: &str) -> Result<Vec<u8>, String>;
@@ -53,6 +60,8 @@ pub struct Places {
     pub frigate: PathBuf,
     pub phone: PathBuf,
     pub home: PathBuf,
+    /// What a browser must trust to open this site without a warning
+    pub certificate: PathBuf,
 }
 
 struct Kept {
@@ -246,7 +255,12 @@ impl App {
             fs::read_to_string(&self.places.base_frigate).map_err(|e| format!("Frigate config: {e}"))?
         };
         if self.last_config().as_deref() != Some(&config) || !self.places.frigate.join("config.yml").exists() {
+            let update = kept.managed && self.last_config().is_some();
             self.write_config(&config)?;
+            // A new version of Arivien wrote it differently. A Frigate that runs would not notice.
+            if update {
+                self.recorder.restart();
+            }
         }
         if kept.managed {
             self.write_neighbours(&kept.settings)?;
@@ -274,7 +288,9 @@ impl App {
     /// The files of the notifier and of the bridge to Home Assistant.
     fn write_neighbours(&self, s: &Settings) -> Result<(), String> {
         let p = &s.phone;
-        let mut phone = json!({"everything": p.everything, "details": p.details, "link": s.link});
+        let mut phone = json!({"everything": p.everything, "details": p.details, "pictures": p.pictures, "link": s.link});
+        let names = s.cameras.iter().flat_map(|c| std::iter::once((&c.id, &c.name)).chain(c.areas.iter().map(|a| (&a.id, &a.name))));
+        phone["names"] = names.map(|(id, name)| (id.clone(), json!(name))).collect::<serde_json::Map<_, _>>().into();
         match p.way {
             Way::Off => {}
             Way::Ntfy => phone["ntfy"] = json!({"server": p.server, "topic": p.topic, "token": p.token.as_deref().filter(|t| !t.is_empty())}),
@@ -330,7 +346,8 @@ impl App {
         render::semantics(new, &self.places.base_semantics, &self.places.policies, &dir, next)
             .map_err(|e| format!("The rules cannot be made from this: {e}"))?;
         let config = render::frigate(new, &self.places.base_frigate)?;
-        let cameras_changed = self.last_config().as_deref() != Some(&config);
+        let last = self.last_config();
+        let cameras_changed = last.as_deref() != Some(&config);
         let mut running = false;
         if cameras_changed {
             match self.recorder.save(&config) {
@@ -354,6 +371,10 @@ impl App {
         let _ = fs::remove_file(history.join(format!("{}.json", next.saturating_sub(KEEP_REVISIONS))));
         publish(&self.places.semantics, &name)?;
         self.write_neighbours(new)?;
+        let areas = last.and_then(|l| render::only_areas(&l, &config));
+        if running && areas.is_some_and(|a| self.recorder.areas(&a)) {
+            return Ok(false);
+        }
         Ok(running && self.recorder.restart())
     }
 
@@ -387,6 +408,16 @@ impl App {
             ("GET", "/login") => Reply { status: 200, kind: "text/html; charset=utf-8", body: include_str!("login.html").into(), headers: vec![] },
             ("GET", "/login/login.js") => Reply { status: 200, kind: "text/javascript; charset=utf-8", body: include_str!("login.js").into(), headers: vec![] },
             ("GET", "/login/login.css") => Reply { status: 200, kind: "text/css; charset=utf-8", body: include_str!("login.css").into(), headers: vec![] },
+            // So that a phone or a browser can trust this site. It is public, the key is not here.
+            ("GET", "/login/certificate.crt") => match fs::read_to_string(&self.places.certificate) {
+                Ok(body) => Reply {
+                    status: 200,
+                    kind: "application/x-x509-ca-cert",
+                    body,
+                    headers: vec![("Content-Disposition", "attachment; filename=\"arivien.crt\"".into())],
+                },
+                Err(_) => error(404, "This site has no certificate of its own."),
+            },
             ("POST", "/login/in") if r.from_page => self.sign_in(r),
             ("POST", "/login/out") if r.from_page => {
                 self.door.sign_out(r.cookie);
@@ -443,8 +474,10 @@ impl App {
         let body: Value = serde_json::from_str(r.body).unwrap_or_default();
         match (r.method, r.path) {
             ("GET", "/settings/api/public") => return reply(200, &self.public(r, role)),
-            ("GET", "/settings/api/status") => return reply(200, &self.status()),
+            ("GET", "/settings/api/status") => return reply(200, &self.status(role)),
             ("POST", "/settings/api/password") => return self.own_password(r, &body),
+            ("GET", path) if path.starts_with("/settings/api/film/") => return self.film(path),
+            ("GET", path) if path.starts_with("/settings/api/now/") => return self.now(path),
             _ if role != Role::Admin => return error(403, "Only an administrator can change settings."),
             _ => {}
         }
@@ -461,7 +494,7 @@ impl App {
             ("POST", "/settings/api/onvif") => self.onvif(&body),
             ("POST", "/settings/api/test") => {
                 let what = text("what");
-                if !["phone", "home"].contains(&what.as_str()) {
+                if !["phone", "home", "chats"].contains(&what.as_str()) {
                     return error(400, "Test what?");
                 }
                 if (self.tell)(&json!({"what": what, "at": now()})) {
@@ -473,6 +506,34 @@ impl App {
             ("POST", "/settings/api/users") => self.change_user(&body),
             _ => error(404, "Not found."),
         }
+    }
+
+    /// `/settings/api/film/CAMERA/FROM/TO`: when there is video, and what was seen then.
+    fn film(&self, path: &str) -> Reply {
+        let mut parts = path.trim_start_matches("/settings/api/film/").split('/');
+        let camera = parts.next().unwrap_or_default();
+        let (from, to) = (parts.next().and_then(|p| p.parse::<u64>().ok()), parts.next().and_then(|p| p.parse::<u64>().ok()));
+        let Some((from, to)) = from.zip(to).filter(|(a, b)| a < b && b - a <= 2 * 86400) else { return error(400, "Which time?") };
+        if !self.kept().settings.cameras.iter().any(|c| c.id == camera) {
+            return error(404, "This camera is gone.");
+        }
+        match (self.recorder.recorded(camera, from, to), self.recorder.seen(camera, Some((from, to)))) {
+            (Ok(pieces), Ok(events)) => reply(200, &json!({"ranges": ranges(&pieces), "events": sightings(&events)})),
+            _ => error(502, "The camera program does not answer. It may be starting."),
+        }
+    }
+
+    /// `/settings/api/now/CAMERA`: what the camera follows at this moment.
+    fn now(&self, path: &str) -> Reply {
+        let camera = path.trim_start_matches("/settings/api/now/");
+        if !self.kept().settings.cameras.iter().any(|c| c.id == camera) {
+            return error(404, "This camera is gone.");
+        }
+        let seen = self.recorder.seen(camera, None);
+        seen.map_or_else(
+            |_| error(502, "The camera program does not answer. It may be starting."),
+            |v| reply(200, &json!({"seen": sightings(&v), "at": now()})),
+        )
     }
 
     fn own_password(&self, r: &Request, body: &Value) -> Reply {
@@ -511,8 +572,8 @@ impl App {
             .cameras
             .iter()
             .map(|c| {
-                let areas: Vec<_> = c.areas.iter().map(|a| json!({"id": a.id, "name": a.name, "kind": a.kind, "points": a.points})).collect();
-                json!({"id": c.id, "name": c.name, "enabled": c.enabled, "record": c.record && k.settings.keep.video_days > 0, "areas": areas})
+                let areas: Vec<_> = c.areas.iter().map(|a| json!({"id": a.id, "name": a.name, "kind": a.kind, "points": a.points, "hours": a.hours})).collect();
+                json!({"id": c.id, "name": c.name, "enabled": c.enabled, "record": c.record && k.settings.keep.video_days > 0, "large": !c.small.is_empty(), "areas": areas})
             })
             .collect();
         let first = self.door.users().into_iter().any(|(n, _, first)| n == r.person && first);
@@ -521,8 +582,11 @@ impl App {
             "users": self.door.users().len()})
     }
 
-    fn status(&self) -> Value {
+    fn status(&self, role: Role) -> Value {
         let mut v = self.heard().clone();
+        if role != Role::Admin {
+            v["phone"]["chats"] = Value::Null; // names of people
+        }
         let stats = self.recorder.stats();
         let k = self.kept();
         let state = |c: &Camera| {
@@ -536,11 +600,16 @@ impl App {
         };
         v["cameras"] = k.settings.cameras.iter().map(|c| (c.id.clone(), json!(state(c)))).collect::<serde_json::Map<_, _>>().into();
         v["recorder"] = json!(stats.is_some());
+        // Opening hours: the rule of these areas has a pause right now.
+        let rules = Semantics::load(self.places.semantics.join("current"));
+        let areas = k.settings.cameras.iter().flat_map(|c| &c.areas);
+        v["paused"] = rules.map(|r| areas.filter(|a| r.paused(&a.id, now())).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default().into();
         if let Some(s) = &stats {
             let disk = &s["service"]["storage"]["/media/frigate/recordings"];
             v["disk"] =
                 json!({"free_gb": disk["free"].as_f64().map(|m| (m / 1024.0).round()), "total_gb": disk["total"].as_f64().map(|m| (m / 1024.0).round())});
             v["recorder_version"] = s["service"]["version"].clone();
+            v["speed"] = speed(s);
         }
         v
     }
@@ -621,6 +690,35 @@ impl App {
             ),
         }
     }
+}
+
+/// Pieces of ten seconds make one long piece when nothing is missing between them.
+fn ranges(pieces: &Value) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = vec![];
+    for p in pieces.as_array().into_iter().flatten() {
+        let (Some(from), Some(to)) = (p["start_time"].as_f64(), p["end_time"].as_f64()) else { continue };
+        match out.last_mut().filter(|l| from - l[1] < 1.5) {
+            Some(l) => l[1] = l[1].max(to),
+            None => out.push([from, to]),
+        }
+    }
+    out
+}
+
+fn sightings(events: &Value) -> Vec<Value> {
+    let all = events.as_array().into_iter().flatten();
+    let mut out: Vec<Value> =
+        all.map(|e| json!({"id": e["id"], "label": e["label"], "from": e["start_time"], "to": e["end_time"], "areas": e["zones"]})).collect();
+    out.sort_by(|a, b| a["from"].as_f64().unwrap_or_default().total_cmp(&b["from"].as_f64().unwrap_or_default()));
+    out
+}
+
+/// Can this computer keep up with its cameras? `ms` for one look, and cameras that lose looks.
+fn speed(stats: &Value) -> Value {
+    let ms = stats["detectors"].as_object().into_iter().flatten().filter_map(|(_, d)| d["inference_speed"].as_f64()).fold(0.0, f64::max);
+    let slow: Vec<_> =
+        stats["cameras"].as_object().into_iter().flatten().filter(|(_, c)| c["skipped_fps"].as_f64().is_some_and(|f| f >= 1.0)).map(|(n, _)| n).collect();
+    json!({"ms": ms, "slow": slow})
 }
 
 fn without_login(address: &str) -> String {

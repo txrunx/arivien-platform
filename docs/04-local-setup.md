@@ -48,6 +48,7 @@ repository. `compose.local.yml` only includes it.
 |---|---|
 | A site for a customer | `sh scripts/install.sh --network` |
 | The pipeline only | `make up-core` |
+| Dashboards too | `sh scripts/install.sh --dashboards` |
 | The full site | `make up-full` |
 | The pipeline with a pretend camera | `make up-core`, then `docker compose --profile core --profile dev up -d` |
 | See alerts as they come | `docker compose --profile core --profile dev logs -f mosquitto-sub` |
@@ -65,7 +66,7 @@ repository. `compose.local.yml` only includes it.
 |---|---|---|
 | `https://localhost:8443` | The screen | `admin` and the people under Users |
 | `https://localhost:8444` | Recordings (Frigate). People may look, cameras are changed on the settings page | The same |
-| `https://localhost:8445` | Dashboards | The same |
+| `https://localhost:8445` | Dashboards, only after `--dashboards` | The same |
 
 **`install.sh` and the network.** Without `--network` only this computer can open the screen. With it,
 phones and other computers in the same network can, over TLS and with a login. Do not open the port in
@@ -109,7 +110,7 @@ disk space and 1 GB of memory. Settings: [`configs/frigate/webcam.yml`](../confi
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
-| `ARIVIEN_VERSION` | `0.6.0` | Image version. **Raise it in your own `.env` after an update** |
+| `ARIVIEN_VERSION` | `0.7.0` | Image version. **Raise it in your own `.env` after an update** |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
 | `HARNESS_MAX_STEPS`, `_TOKENS`, `_COST_USD`, `_SECONDS` | 8, 4000, 0.05, 20 | Budgets for one event |
@@ -135,7 +136,8 @@ disk space and 1 GB of memory. Settings: [`configs/frigate/webcam.yml`](../confi
 `make secrets` makes random passwords and a certificate. It never replaces existing
 files. `make up-core` runs it for you.
 
-- The screen: user `admin`, first password in `secrets/caddy_admin`. Choose another one after the first login.
+- The screen: user `admin`, first password in `secrets/caddy_admin`. The installer
+  shows it. Choose another one after the first login, then the first does not count any more.
 - Each person who answers alerts gets a login of their own under Users. The name is stored with each
   answer. `make user LOGIN=asha ROLE=guard` does the same on the computer, and helps when nobody can
   sign in any more.
@@ -166,8 +168,11 @@ Other secrets:
   `make up-core`.
 - A camera password does not belong in `configs/frigate/config.yml`, which is in Git. Type it on the
   settings page. It is kept in the volume `arivien-settings` and in the configuration of Frigate.
-- The certificate is self-signed, so the browser warns. Put your own at
-  `certs/server.crt` and `certs/server.key`.
+- The certificate is signed by an authority that is made for this site and whose key is thrown away
+  at once, so it can sign nothing else. The browser warns until `certs/ca.crt` is trusted; the login
+  page offers it as a file. When the address of the computer changes, run `install.sh` again: it makes
+  a new certificate and a new `ca.crt`. Your own certificate at `certs/server.crt` and
+  `certs/server.key` is never replaced.
 
 ## 4.7 Security hardening checklist
 

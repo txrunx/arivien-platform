@@ -1,6 +1,6 @@
 # Arivien Platform: system design
 
-**Covers:** how each part works, in version 0.6.0, as it is in this repository. **Does not cover:**
+**Covers:** how each part works, in version 0.7.0, as it is in this repository. **Does not cover:**
 installation ([04-local-setup.md](04-local-setup.md)) and questions in detail ([06-rag.md](06-rag.md)).
 **Later** means planned, with a seam in the code, and not running today. The state of everything:
 [00-coverage.md](00-coverage.md).
@@ -466,6 +466,7 @@ mounted read-only. The services read their meaning from the volume `arivien-sema
 | `secrets/phone.json` | Topic or token for phone messages | no |
 | `secrets/frigate`, `secrets/operator`, `secrets/mock-camera` | Frigate, people, tests | no |
 | `secrets/mosquitto_users` | Broker, hashed passwords | no |
+| `certs/ca.crt` | Lets a browser trust this site. Not secret, offered on the login page | no |
 | `secrets/caddy_admin` | First password of `admin`. Does not count any more after somebody chose another | no |
 | `secrets/frigate_proxy_key` | Caddy and Frigate | no |
 | Volume `arivien-settings` | Users (PBKDF2), cameras with passwords, history of settings | no |

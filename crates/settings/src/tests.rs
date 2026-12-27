@@ -25,8 +25,25 @@ impl Recorder for Fake {
         self.restarts.fetch_add(1, Relaxed);
         true
     }
+    fn areas(&self, cameras: &[(String, Value)]) -> bool {
+        self.asked.lock().unwrap().push(format!("areas of {}", cameras.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(",")));
+        true
+    }
+    fn recorded(&self, _: &str, from: u64, _: u64) -> Result<Value, String> {
+        let at = |s: f64| from as f64 + s;
+        Ok(
+            json!([{"start_time": at(0.0), "end_time": at(10.0)}, {"start_time": at(10.2), "end_time": at(20.0)}, {"start_time": at(60.0), "end_time": at(70.0)}]),
+        )
+    }
+    fn seen(&self, _: &str, _: Option<(u64, u64)>) -> Result<Value, String> {
+        Ok(
+            json!([{"id": "2.0-b", "label": "person", "start_time": 2.0, "end_time": null, "zones": ["store"], "data": {}}, {"id": "1.0-a", "label": "car", "start_time": 1.0, "end_time": 5.0, "zones": []}]),
+        )
+    }
     fn stats(&self) -> Option<Value> {
-        Some(json!({"cameras": {"gate": {"camera_fps": 5.0}}, "service": {"uptime": 100}}))
+        Some(
+            json!({"cameras": {"gate": {"camera_fps": 5.0, "skipped_fps": 2.0}}, "service": {"uptime": 100}, "detectors": {"cpu1": {"inference_speed": 31.5}}}),
+        )
     }
     fn probe(&self, address: &str) -> Result<Value, String> {
         self.asked.lock().unwrap().push(address.into());
@@ -58,6 +75,7 @@ fn places(dir: &Path) -> Places {
         base_phone: dir.join("no-phone.json"),
         semantics: sub("semantics"),
         frigate: sub("frigate"),
+        certificate: dir.join("ca.crt"),
         phone: sub("phone"),
         home: sub("home"),
     }
@@ -144,6 +162,43 @@ fn a_change_that_is_not_about_cameras_leaves_them_running_and_can_be_taken_back(
         (&state["revision"], &state["settings"]["phone"]["way"], &state["settings"]["cameras"][0]["has_password"]),
         (&json!(3), &json!("off"), &json!(true))
     );
+}
+
+#[test]
+fn a_moved_area_counts_at_once_without_a_new_start_of_the_cameras() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let a = app(dir.path(), &fake);
+    ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 0, "settings": with_camera(&a)}));
+    let mut s = ask(&a, "GET", "/settings/api/state", "admin", &Value::Null).1["settings"].clone();
+    s["cameras"][0]["areas"][0]["points"] = json!([[0.1, 0], [1, 0], [1, 1], [0.5, 0.9], [0.2, 0.8]]);
+    let (status, said) = ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 1, "settings": s}));
+    assert_eq!((status, &said["restarting"], fake.restarts.load(Relaxed)), (200, &json!(false), 1), "{said}");
+    assert_eq!(fake.asked.lock().unwrap().last().unwrap(), "areas of gate");
+    s["cameras"][0]["record"] = json!(false);
+    assert_eq!(ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 2, "settings": s})).1["restarting"], true);
+    // After an update that writes the file of Frigate differently, Frigate is told once.
+    a.sync().unwrap();
+    assert_eq!(fake.restarts.load(Relaxed), 2);
+    fs::write(dir.path().join("own/frigate.last"), "of an older version").unwrap();
+    a.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(fake.restarts.load(Relaxed), 3);
+}
+
+#[test]
+fn everybody_can_see_when_there_is_video_and_what_is_there_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    ask(&a, "POST", "/settings/api/save", "admin", &json!({"revision": 0, "settings": with_camera(&a)}));
+    let get = |path: &str| ask(&a, "GET", path, "viewer", &Value::Null);
+    let (status, v) = get("/settings/api/film/gate/1000/87400");
+    assert_eq!((status, &v["ranges"]), (200, &json!([[1000.0, 1020.0], [1060.0, 1070.0]])));
+    assert_eq!((&v["events"][0]["label"], &v["events"][1]["areas"]), (&json!("car"), &json!(["store"])));
+    assert_eq!((get("/settings/api/film/other/1/2").0, get("/settings/api/film/gate/5/5").0, get("/settings/api/film/gate/0/999999").0), (404, 400, 400));
+    assert_eq!(get("/settings/api/now/gate").1["seen"][1]["label"], "person");
+    let status = get("/settings/api/status").1;
+    assert_eq!((&status["speed"], &status["paused"]), (&json!({"ms": 31.5, "slow": ["gate"]}), &json!([])));
 }
 
 #[test]

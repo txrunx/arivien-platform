@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS chunks(
 CREATE INDEX IF NOT EXISTS chunks_time ON chunks(kind, site, starts);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Seen, but no alert came of it, and why. Never mixed with the sources of an answer.
+CREATE TABLE IF NOT EXISTS quiet(
+  ref_id TEXT PRIMARY KEY, site TEXT NOT NULL, camera TEXT, zone TEXT, label TEXT, event_type TEXT, starts REAL, ends REAL, why TEXT NOT NULL);
 -- What was asked and which sources were given: the audit of answers.
 CREATE TABLE IF NOT EXISTS questions(
   asked_at REAL NOT NULL, question TEXT NOT NULL, route TEXT NOT NULL, abstained INTEGER NOT NULL, reason TEXT, citations TEXT NOT NULL);
@@ -197,6 +200,28 @@ impl Index {
         Ok(all.into_iter().filter(|(near, _)| *near > 0.05).take(limit).map(|(_, c)| c).collect())
     }
 
+    /// What was seen and led to no alert, newest first, with the reason.
+    pub fn quiet(&self, f: &Filter) -> rusqlite::Result<Vec<Chunk>> {
+        let mut q =
+            self.db.prepare("SELECT ref_id, site, camera, zone, label, event_type, starts, ends, why FROM quiet WHERE site=?1 ORDER BY starts DESC, ref_id")?;
+        let rows = q.query_map([&f.site], |r| {
+            Ok(Chunk {
+                kind: "event".into(),
+                ref_id: r.get(0)?,
+                site: r.get(1)?,
+                camera: r.get(2)?,
+                zone: r.get(3)?,
+                label: r.get(4)?,
+                event_type: r.get(5)?,
+                starts: r.get(6)?,
+                ends: r.get(7)?,
+                text: r.get(8)?,
+                synonyms: String::new(),
+            })
+        })?;
+        rows.filter(|c| c.as_ref().map_or(true, |c| f.allows(c))).collect()
+    }
+
     pub fn cameras(&self) -> Vec<String> {
         let mut q = self.db.prepare("SELECT DISTINCT camera FROM chunks WHERE camera IS NOT NULL ORDER BY 1").expect("fixed query");
         let rows = q.query_map([], |r| r.get(0)).map(|r| r.flatten().collect());
@@ -242,6 +267,7 @@ impl Indexer<'_> {
         let rows = q.query_map([since.unwrap_or(f64::MIN)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?))
         })?;
+        self.quiet_events(store, since)?;
         let (mut changed, mut days, mut there) = (Changed::default(), BTreeSet::new(), BTreeSet::new());
         let tx = self.index.db.unchecked_transaction()?;
         for row in rows {
@@ -278,6 +304,38 @@ impl Indexer<'_> {
         }
         tx.commit()?;
         Ok(changed)
+    }
+
+    fn quiet_events(&self, store: &Connection, since: Option<f64>) -> rusqlite::Result<()> {
+        let tx = self.index.db.unchecked_transaction()?;
+        if since.is_none() {
+            tx.execute("DELETE FROM quiet", [])?;
+        }
+        let mut q = store.prepare(
+            "SELECT e.event_key, e.payload, d.payload FROM events e JOIN decisions d USING(event_key) WHERE d.decision<>'pass' AND d.decided_at>=?1",
+        )?;
+        let rows = q.query_map([since.unwrap_or(f64::MIN)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+        for row in rows {
+            let (key, event, decision) = row?;
+            let (e, d): (Value, Value) = (serde_json::from_str(&event).unwrap_or_default(), serde_json::from_str(&decision).unwrap_or_default());
+            let (camera, starts) = (e["camera"].as_str().unwrap_or_default(), e["started_at"].as_f64().unwrap_or_default());
+            tx.execute(
+                "INSERT OR REPLACE INTO quiet VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![
+                    key,
+                    self.site_of(camera),
+                    camera,
+                    e["zone"].as_str(),
+                    e["label"].as_str(),
+                    e["event_type"].as_str(),
+                    starts,
+                    starts + e["duration_s"].as_f64().unwrap_or_default(),
+                    why(d["reason"].as_str().unwrap_or_default())
+                ],
+            )?;
+        }
+        drop(q);
+        tx.commit()
     }
 
     fn event(&self, key: &str, e: &Value, topic: Option<&str>, verdict: Option<&str>) -> Chunk {
@@ -426,4 +484,19 @@ impl Indexer<'_> {
 /// high_value -> HighValueZone, as in ontology.owl.ttl
 pub fn zone_concept(class: &str) -> String {
     class.split('_').filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect::<String>() + "Zone"
+}
+
+/// Why nothing came of it, in words. The rule names are those of the guardrail engine.
+fn why(reason: &str) -> &'static str {
+    let first = reason.split(',').next().unwrap_or_default().trim();
+    match first {
+        "actionable_type" => "it was too short for the rule of this area, or no rule asks for it",
+        "alert_wanted" => "this area is only counted",
+        "min_duration" | "emitted_status" => "it was too short",
+        "min_score" => "the camera was not sure enough",
+        "known_zone" => "it was in no area",
+        "cooldown" => "there was an alert for the same thing a moment before",
+        "" => "the fixed rules let it pass by",
+        _ => "it could not be judged safely",
+    }
 }

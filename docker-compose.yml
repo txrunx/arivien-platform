@@ -29,7 +29,7 @@ x-rust-env: &rust-env
   SEMANTICS_DIR: /semantics/current
 
 x-build-args: &build-args
-  VERSION: ${ARIVIEN_VERSION:-0.6.0}
+  VERSION: ${ARIVIEN_VERSION:-0.7.0}
   COMMIT: ${ARIVIEN_COMMIT:-unknown}
 
 services:
@@ -55,7 +55,7 @@ services:
   arivien-normalizer:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/frigate-normalizer/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -76,7 +76,7 @@ services:
   arivien-semantic-validator:
     <<: *service
     profiles: [core]
-    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/semantic-validator:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/semantic-validator/Dockerfile, args: *build-args }
     depends_on: { arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -103,7 +103,7 @@ services:
   arivien-guardrails:
     <<: *service
     profiles: [core]
-    image: arivien/guardrails:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/guardrails:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/guardrail-engine/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-semantic-validator: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -119,7 +119,7 @@ services:
   arivien-harness:
     <<: *service
     profiles: [core]
-    image: arivien/harness:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/harness:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/harness/Dockerfile, args: *build-args }
     depends_on:
       mosquitto: { condition: service_healthy }
@@ -146,7 +146,7 @@ services:
   arivien-redactor:
     <<: *service
     profiles: [core]
-    image: arivien/redactor:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/redactor:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/redactor/Dockerfile, args: *build-args }
     networks: [arivien-core, arivien-pictures, arivien-obs]
     mem_limit: 256m
@@ -166,7 +166,7 @@ services:
   arivien-rag:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/rag/Dockerfile, args: *build-args }
     depends_on: { opa: { condition: service_healthy }, arivien-rag-indexer: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs]
@@ -181,7 +181,7 @@ services:
   arivien-rag-indexer:
     <<: *service
     profiles: [core]
-    image: arivien/rag:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/rag:${ARIVIEN_VERSION:-0.7.0}
     command: ["/usr/local/bin/arivien-rag-indexer"]
     depends_on: { arivien-guardrails: { condition: service_healthy } }
     networks: [arivien-obs]
@@ -208,7 +208,7 @@ services:
   arivien-settings:
     <<: *service
     profiles: [core]
-    image: arivien/settings:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/settings:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/settings/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-front, arivien-pictures, arivien-find, arivien-obs]
@@ -225,14 +225,14 @@ services:
       - arivien-frigate:/frigate
       - arivien-phone:/phone
       - arivien-home:/home-assistant
-    secrets: [mqtt_settings, console_proxy_key, caddy_admin, phone]
+    secrets: [mqtt_settings, console_proxy_key, caddy_admin, phone, tls_ca]
 
   # Looks for cameras when somebody presses "Find cameras". It reaches the network of the
   # customer, so it holds no secret and meets no other service than the settings.
   arivien-finder:
     <<: *service
     profiles: [core]
-    image: arivien/settings:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/settings:${ARIVIEN_VERSION:-0.7.0}
     command: ["/usr/local/bin/arivien-settings", "--finder"]
     networks: [arivien-find, arivien-lan]
     mem_limit: 64m
@@ -241,10 +241,11 @@ services:
   arivien-home:
     <<: *service
     profiles: [core]
-    image: arivien/home:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/home:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/home/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-lan]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # a Home Assistant on this computer
     mem_limit: 64m
     environment:
       <<: *rust-env
@@ -256,7 +257,7 @@ services:
   arivien-console:
     <<: *service
     profiles: [core]
-    image: arivien/console:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/console:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/console/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-front, arivien-obs]
@@ -272,7 +273,7 @@ services:
   arivien-notifier:
     <<: *service
     profiles: [core]
-    image: arivien/notifier:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/notifier:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/notifier/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy }, arivien-settings: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
@@ -304,7 +305,7 @@ services:
   arivien-gateway:
     <<: *service
     profiles: [cloud-gateway]
-    image: arivien/gateway:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/gateway:${ARIVIEN_VERSION:-0.7.0}
     build: { context: ., dockerfile: crates/gateway/Dockerfile, args: *build-args }
     depends_on: { mosquitto: { condition: service_healthy } }
     networks: [arivien-core, arivien-obs, arivien-cloud-egress]
@@ -318,7 +319,7 @@ services:
   arivien-store:
     <<: *service
     profiles: [core]
-    image: arivien/normalizer:${ARIVIEN_VERSION:-0.6.0}
+    image: arivien/normalizer:${ARIVIEN_VERSION:-0.7.0}
     depends_on: { arivien-normalizer: { condition: service_healthy } }
     network_mode: none
     command: ["sh", "/scripts/backup.sh", "loop"]
@@ -559,4 +560,5 @@ secrets:                                 # made by scripts/init-secrets.sh
   grafana_admin: { file: ./secrets/grafana_admin }
   caddy_admin: { file: ./secrets/caddy_admin }   # the first password of admin
   tls_crt: { file: ./certs/server.crt }
+  tls_ca: { file: ./certs/ca.crt }               # what a browser must trust: public
   tls_key: { file: ./certs/server.key }

@@ -35,6 +35,7 @@
         "vehicle_dwell",
         "person_entered",
         "vehicle_entered",
+        "object_entered",
         "person_presence",
         "unclassified"
       ]

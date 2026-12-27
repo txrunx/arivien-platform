@@ -53,6 +53,7 @@ fn main() {
         if let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(1)) {
             while let Some(m) = bus.next(Duration::ZERO) {
                 phone = serde_json::from_slice(&m.payload).unwrap_or_default();
+                phone["chats"] = Value::Null; // names of people, for administrators only
                 bus.done(&m);
             }
             answer(request, &store, &keys, &phone, &gates);
@@ -133,7 +134,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"),
     ] {
         response.add_header(Header::from_bytes(name, value).expect("fixed header"));
     }

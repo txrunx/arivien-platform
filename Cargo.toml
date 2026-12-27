@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/event-store", "crates/frigate-normalizer", "crates/guardrail-engine", "crates/harness", "crates/console", "crates/notifier", "crates/semantic-validator", "crates/rag", "crates/redactor", "crates/gateway", "crates/settings", "crates/home"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "LicenseRef-Proprietary"
 publish = false

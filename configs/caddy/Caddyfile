@@ -1,5 +1,12 @@
 {
 	auto_https off
+	servers {
+		# Somebody who types http:// lands on the right page instead of an error.
+		listener_wrappers {
+			http_redirect
+			tls
+		}
+	}
 }
 (tls) {
 	tls /run/secrets/tls_crt /run/secrets/tls_key
@@ -11,6 +18,9 @@
 	@private not path /login /login/*
 	forward_auth @private arivien-settings:8080 {
 		uri /auth/check
+		# The question about the login is a plain one, also when a live connection is opened.
+		header_up -Connection
+		header_up -Upgrade
 		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
 		copy_headers X-Arivien-User X-Arivien-Role
 	}
@@ -19,6 +29,15 @@
 	reverse_proxy {args[0]} {
 		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
 		header_up -Authorization
+	}
+}
+# A page instead of an empty one when a part does not answer: args are title and text.
+(away) {
+	handle_errors 502 503 504 {
+		@page header Accept *text/html*
+		header @page Content-Type "text/html; charset=utf-8"
+		header @page Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'"
+		respond @page `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{args[0]}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1719;color:#eef5f4;font:16px/1.6 system-ui,sans-serif}main{max-width:520px;padding:24px}h1{font-size:24px}a{color:#8fe3d2}code{background:#122326;padding:2px 6px;border-radius:6px}</style><main><h1>{args[0]}</h1><p>{args[1]}</p><p><a href="https://{http.request.host}:8443/">Back to Arivien</a></p></main></html>` {http.error.status_code}
 	}
 }
 (frigate_picture) {
@@ -31,6 +50,7 @@
 # The screen
 :8443 {
 	import login
+	import away "Arivien is starting" "One part does not answer yet. Load this page again in a minute."
 	# Pictures. Port 5000 of Frigate asks for no login, so only these addresses are passed
 	# on, with a fixed query. An alert shows its blurred picture first.
 	@live {
@@ -39,6 +59,38 @@
 	}
 	handle @live {
 		rewrite * /api/{re.live.1}/latest.jpg?h=720&bbox=1&timestamp=0
+		import frigate_picture
+	}
+	# Live video. The browser opens one connection and gets the video as it comes.
+	@stream {
+		method GET
+		path_regexp stream ^/camera/stream/([a-z0-9_-]+)$
+	}
+	handle @stream {
+		rewrite * /live/mse/api/ws?src={re.stream.1}
+		reverse_proxy frigate:5000 {
+			header_up -Authorization
+			header_up -Cookie
+			# A login that has ended must not go on looking: the browser connects again.
+			stream_timeout 10m
+		}
+	}
+	# Recorded video between two moments, as one file
+	@film {
+		method GET
+		path_regexp film ^/camera/film/([a-z0-9_-]+)/([0-9]{10})/([0-9]{10})$
+	}
+	handle @film {
+		rewrite * /api/{re.film.1}/start/{re.film.2}/end/{re.film.3}/clip.mp4
+		import frigate_picture
+	}
+	# The same in pieces, for Safari
+	@pieces {
+		method GET
+		path_regexp pieces ^/camera/hls/([a-z0-9_-]+)/([0-9]{10})/([0-9]{10})/([a-zA-Z0-9_-]+\.(m3u8|m4s|mp4|ts))$
+	}
+	handle @pieces {
+		rewrite * /vod/{re.pieces.1}/start/{re.pieces.2}/end/{re.pieces.3}/{re.pieces.4}
 		import frigate_picture
 	}
 	@blurred {
@@ -86,6 +138,7 @@
 # The recorder. Same login; it believes only Caddy, because both know its key.
 :8444 {
 	import login
+	import away "The camera program does not answer" "It may be starting: that takes about half a minute after a change of the cameras."
 	reverse_proxy frigate:8971 {
 		header_up X-Proxy-Secret {file./run/secrets/frigate_proxy_key}
 		header_up -Authorization
@@ -95,6 +148,7 @@
 # The dashboards
 :8445 {
 	import login
+	import away "The dashboards are not switched on" "They are an extra for technicians: load and memory of every part. Switch them on with <code>sh scripts/install.sh --dashboards</code> on the computer that runs Arivien. Cameras, alerts and reports work without them."
 	reverse_proxy grafana:3000 {
 		header_up -Authorization
 		header_up -Cookie

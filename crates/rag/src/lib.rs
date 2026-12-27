@@ -148,7 +148,10 @@ impl Config {
         if b.top_k == 0 || b.max_rerank < b.top_k || b.max_context_tokens == 0 || !(1..=5).contains(&b.max_loops) || !(0.0..=1.0).contains(&c.min_relevance) {
             return Err("retrievers.yaml: a budget makes no sense".into());
         }
-        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable"].iter().find(|k| !c.sentences.contains_key(**k)) {
+        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable", "proves_nothing", "now", "called_car"]
+            .iter()
+            .find(|k| !c.sentences.contains_key(**k))
+        {
             Some(k) => Err(format!("answers.yaml: {k} is missing")),
             None => Ok(c),
         }
@@ -203,6 +206,9 @@ impl Engine<'_> {
             Ok(false) => return Ok(abstain(Route::Refused, "other_site", &[], used)),
             Err(_) => return Ok(abstain(Route::Refused, "scope_unavailable", &[], used)),
         }
+        if q.quiet && q.route != Route::Document {
+            return self.quiet(&q, &query.filters, limit).map_err(|e| e.to_string());
+        }
         let mut found;
         loop {
             used.max_loops += 1;
@@ -222,9 +228,24 @@ impl Engine<'_> {
                 break;
             }
         }
+        // Many camera programs, Frigate's own model too, call a truck a car.
+        let mut wider = false;
+        if found.evidence.is_empty() && q.route == Route::Structured && !q.labels.is_empty() && !q.labels.contains("Vehicle") {
+            if q.labels.iter().all(|l| self.semantics.glossary.is_a(l, "Vehicle")) {
+                let more = Question { labels: ["Vehicle".to_string()].into(), ..q.clone() };
+                let vehicles = self.search(&more, &query.filters, limit).map_err(|e| e.to_string())?;
+                if !vehicles.evidence.is_empty() {
+                    (found, wider) = (vehicles, true);
+                }
+            }
+        }
         if found.evidence.is_empty() {
             let reason = if found.missing.is_empty() { "nothing_found" } else { "not_covered" };
-            return Ok(abstain(q.route, reason, &found.missing, used));
+            let mut a = abstain(q.route, reason, &found.missing, used);
+            if reason == "nothing_found" && matches!(q.route, Route::Structured | Route::Graph) {
+                a.answer = self.nothing(&q, &query.filters).map_err(|e| e.to_string())?;
+            }
+            return Ok(a);
         }
         let mut kept: Vec<(f32, Chunk)> = vec![];
         for (score, c) in found.evidence {
@@ -250,7 +271,100 @@ impl Engine<'_> {
                 score: *score,
             })
             .collect();
-        Ok(RagAnswer { answer: write(&q, &kept, found.total), citations, route: q.route, abstained: false, reason: None, budget_used: used })
+        let mut answer = write(&q, &kept, found.total);
+        if wider {
+            answer += &format!("\n{}", self.config.sentence("called_car", &[]));
+        }
+        if q.now {
+            answer += &format!("\n{}", self.config.sentence("now", &[]));
+        }
+        Ok(RagAnswer { answer, citations, route: q.route, abstained: false, reason: None, budget_used: used })
+    }
+
+    /// What was looked for, in words: an answer "nothing" is worth little without it.
+    fn wanted(&self, q: &Question, f: &Filter) -> String {
+        let plain = |x: &str| x.replace('_', " ");
+        let mut out: Vec<String> = vec![];
+        out.extend(q.event_types.iter().flatten().map(|t| event_store::title(t).to_lowercase()));
+        out.extend(q.labels.iter().map(|l| self.semantics.glossary.labels(l).first().cloned().unwrap_or_else(|| l.to_lowercase())));
+        let mut out = if out.is_empty() { "event".to_string() } else { out.join(" or ") };
+        for (word, names) in [("in", &f.zones), ("on camera", &f.cameras)] {
+            if let Some(names) = names {
+                out += &format!(" {word} {}", names.iter().map(|n| plain(n)).collect::<Vec<_>>().join(", "));
+            }
+        }
+        if let Some(state) = q.answered {
+            out += &format!(" that {}", state.replace("answered", "was answered").replace("confirmed", "was confirmed"));
+        }
+        if let Some((from, to)) = f.range {
+            out += &format!(" from {} to {}", clock(from, self.semantics.timezone()), clock(to, self.semantics.timezone()));
+        }
+        if let Some((from, to)) = q.clock {
+            out += &format!(" between {:02}:{:02} and {:02}:{:02}", from / 60, from % 60, to / 60 % 24, to % 60);
+        }
+        out
+    }
+
+    fn nothing(&self, q: &Question, extra: &RagFilters) -> rusqlite::Result<String> {
+        let f = self.filter(q, extra);
+        let looked = self.wanted(q, &f);
+        let mut out = if q.count { format!("0. No {looked} is stored.") } else { format!("No {looked} is stored.") };
+        // "Nobody came in" is only half of it when people were seen where nobody may be.
+        let other = if q.event_types.is_some() || q.answered.is_some() {
+            self.listed(&Question { event_types: None, answered: None, ..q.clone() }, &Filter { event_types: None, ..f.clone() }, self.config.budget)?.total
+        } else {
+            0
+        };
+        if other > 0 {
+            let events = if other == 1 { "1 other event is".into() } else { format!("{other} other events are") };
+            out += &format!(" But {events} stored for the rest of your question. Ask \"what happened today\" to see them.");
+        }
+        let quiet = if q.answered.is_some() { vec![] } else { self.silent(q, extra)? };
+        if let Some(last) = quiet.first() {
+            out += &format!(
+                " But {} seen without an alert, the last time {}: {}.",
+                times(quiet.len()),
+                clock(last.starts.unwrap_or_default(), self.semantics.timezone()),
+                last.text
+            );
+            out += " Ask \"what was ignored\" to see more.";
+        }
+        out += &format!(" {}", self.config.sentence(if q.now { "now" } else { "proves_nothing" }, &[]));
+        Ok(out)
+    }
+
+    /// Seen, but no alert came of it.
+    fn silent(&self, q: &Question, extra: &RagFilters) -> rusqlite::Result<Vec<Chunk>> {
+        let g = &self.semantics.glossary;
+        let f = Filter { labels: None, kinds: vec![], ..self.filter(q, extra) };
+        let wanted = extra.label.as_deref().map(|l| [g.resolve(l).unwrap_or(l).to_string()].into()).unwrap_or_else(|| q.labels.clone());
+        let mut all = self.index.quiet(&f)?;
+        all.retain(|c| wanted.is_empty() || c.label.as_deref().and_then(|l| g.resolve(l)).is_some_and(|c| wanted.iter().any(|w| g.is_a(c, w))));
+        all.retain(|c| q.clock.is_none_or(|h| c.starts.is_some_and(|s| within(s, h, self.semantics.timezone()))));
+        Ok(all)
+    }
+
+    fn quiet(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<RagAnswer> {
+        let all = self.silent(q, extra)?;
+        let used = RagBudget { top_k: all.len().min(limit.top_k), max_loops: 1, ..Default::default() };
+        let looked = self.wanted(q, &self.filter(q, extra));
+        if all.is_empty() {
+            let answer = format!("No {looked} was seen without an alert.");
+            return Ok(RagAnswer { answer, citations: vec![], route: q.route, abstained: true, reason: Some("nothing_found"), budget_used: used });
+        }
+        let citations: Vec<_> = all
+            .iter()
+            .take(limit.top_k)
+            .map(|c| {
+                let name = |x: &Option<String>| x.as_deref().unwrap_or("no area").replace('_', " ");
+                let when = clock(c.starts.unwrap_or_default(), self.semantics.timezone());
+                let snippet = format!("{} in {}, camera {}, {when}. No alert: {}", name(&c.label), name(&c.zone), name(&c.camera), c.text);
+                RagCitation { kind: CitationKind::Event, ref_id: c.ref_id.clone(), snippet, score: 1.0 }
+            })
+            .collect();
+        let mut out = vec![format!("{} seen without an alert, newest first:", times(all.len()))];
+        out.extend(citations.iter().map(|c| format!("- {} [{}]", c.snippet, c.ref_id)));
+        Ok(RagAnswer { answer: out.join("\n"), citations, route: q.route, abstained: false, reason: None, budget_used: used })
     }
 
     fn budget(&self, asked: Option<RagBudget>) -> RagBudget {
@@ -303,6 +417,9 @@ impl Engine<'_> {
         let mut all = self.index.list(f)?;
         if let Some(hours) = q.clock {
             all.retain(|c| c.starts.is_some_and(|s| within(s, hours, self.semantics.timezone())));
+        }
+        if let Some(state) = q.answered {
+            all.retain(|c| c.text.ends_with(state));
         }
         // "Loading dock" also asks for the camera of that name, so its words count as known.
         let missing: Vec<String> = q.rest.iter().filter(|w| !all.is_empty() && !all.iter().any(|c| about(c).contains(&stem(w)))).cloned().collect();
@@ -494,6 +611,14 @@ fn corpora(route: Route) -> &'static [&'static str] {
 
 fn about(c: &Chunk) -> BTreeSet<String> {
     stems(&format!("{} {}", c.text, c.synonyms)).into_iter().collect()
+}
+
+fn times(n: usize) -> String {
+    if n == 1 {
+        "1 time something was".into()
+    } else {
+        format!("{n} times something was")
+    }
 }
 
 /// The answer is the evidence, word for word, with its reference. Nothing is added but the

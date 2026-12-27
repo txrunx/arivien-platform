@@ -20,7 +20,7 @@ Frigate ─▶ normalizer ─▶ guardrails ─▶ harness ─▶ screen        
 
 Then ask: "What happened last night?" The answer names its sources, or says that it does not know.
 
-This is a new start, separate from the project `arivien-vision`. Version 0.6 can be installed and
+This is a new start, separate from the project `arivien-vision`. Version 0.7 can be installed and
 set up without editing a file. **It has not run at a customer yet**: it was tested with one webcam
 and pretend cameras. Try it at one site for two weeks before you rely on it.
 
@@ -32,7 +32,7 @@ You need Docker with Compose, `make` and `openssl`.
 sh scripts/install.sh --network    # starts everything, prints the address and what to do next
 ```
 
-Sign in as `admin` with the password in `secrets/caddy_admin`. The page Overview leads through the
+Sign in as `admin` with the password that the installer shows. The page Overview leads through the
 rest. Guide: [settings and daily use](docs/07-settings.md).
 
 For developers, without a camera:
@@ -44,16 +44,18 @@ make smoke       # a pretend person must lead to an alert
 make settings-test   # settings, roles and Home Assistant
 ```
 
-The screen is at https://localhost:8443. The browser warns about the self-made certificate.
+The screen is at https://localhost:8443. The browser warns about the self-made certificate, until you
+load it from the login page and trust it.
 
 More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TEST_RESULTS.md).
 
 ## What is real and what is a stand-in
 
-| Part | v0.6 | More |
+| Part | v0.7 | More |
 |---|---|---|
 | Settings page, users with roles, reports | Real | [07](docs/07-settings.md) |
 | Cameras of known brands, search, ONVIF | Built, **not tried on real cameras of these brands** | [7.2](docs/07-settings.md#72-cameras) |
+| Live video, recordings | Real, tried with a webcam stream. **Not with network cameras, H.265 or Safari** | [7.11](docs/07-settings.md#711-live-and-recordings) |
 | Home Assistant | Real, tested with an MQTT broker and **not with a real Home Assistant** | [7.6](docs/07-settings.md#76-home-assistant) |
 | Frigate messages, tracking, opening hours, rules, store, broker rights | Real | [3.4](docs/03-system-design.md#34-normalizer-behavior) |
 | Formal checks: glossary, ontology, site graph, shapes | Real, our own engine for a part of the standards | [3.16](docs/03-system-design.md#316-semantic-validation-pipeline) |
@@ -67,7 +69,7 @@ More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TE
 | Description of a scene (MiniCPM-V) | **Off.** Connected and tried: the small model saw nothing useful in blurred pictures | [4.14](docs/04-local-setup.md#414-a-local-language-model) |
 | Cloud | The gateway is real and was tested against a pretend cloud. **There is no cloud** | [05](docs/05-cloud-setup.md) |
 
-Of 128 capabilities 88 are built, 19 partly, 1 is prepared and 20 are left out for
+Of 134 capabilities 91 are built, 22 partly, 1 is prepared and 20 are left out for
 now, each with its reason: [the list](docs/00-coverage.md).
 
 ## Documents

@@ -1,6 +1,6 @@
 # Arivien Platform: architecture
 
-**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.6.0.
+**Covers:** the parts, how data flows, who may talk to whom, and why. Version 0.7.0.
 **Does not cover:** details of each part ([03-system-design.md](03-system-design.md)) and what is
 missing ([00-coverage.md](00-coverage.md)). **Later** means planned and not running today.
 
@@ -187,6 +187,8 @@ Numbers 1 to 15 are from version 0.2, the others from 0.4 and later.
 | 29 | Own login service in front of everything, asked by Caddy | Roles, sign-out and one login for screen, recorder and dashboards | When it does not answer, nobody comes in |
 | 30 | Home Assistant only hears about alerts | An answer needs a person with a login. A home network proves nothing | Answering from Home Assistant is not possible |
 | 31 | The camera search runs alone, without secrets | It is the only part of the settings that reaches the network of the customer | One more small service |
+| 32 | Live video goes straight from Frigate through Caddy to the browser, after the login check | No service of ours has to copy video, and the camera is asked only while somebody looks | A connection ends after ten minutes, so that a login that has ended is noticed. The page connects again |
+| 33 | New areas are given to the running Frigate | A technician draws, walks through the area and sees the result at once | It depends on a function of Frigate 0.18. When it refuses, Frigate starts again as before |
 
 ## 1.7 Network and trust boundaries
 

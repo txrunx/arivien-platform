@@ -108,3 +108,40 @@ fn a_part_that_is_not_built_cannot_be_switched_on() {
     std::fs::write(dir.path().join("retrievers.yaml"), text.replace("hyde: false", "hyde: true")).unwrap();
     assert!(Config::load(dir.path()).unwrap_err().contains("not built"));
 }
+
+#[test]
+fn an_empty_answer_says_what_was_looked_for() {
+    let b = built();
+    let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let none = ask("How many boats were there yesterday?");
+    assert!(none.abstained && none.answer.starts_with("0. No boat from ") && none.answer.contains("does not prove"), "{}", none.answer);
+    let now = ask("Is there a person in the stock room right now?");
+    assert!(now.abstained && now.answer.contains("page Live"), "{}", now.answer);
+}
+
+#[test]
+fn an_empty_answer_names_what_else_is_stored() {
+    let b = built();
+    let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let came = ask("How many people came in yesterday?");
+    assert!(came.abstained && came.answer.starts_with("0. No ") && came.answer.contains("stored for the rest of your question"), "{}", came.answer);
+    let what = ask("Which camera is active?");
+    assert!(what.abstained && what.answer.contains("for example"), "{}", what.answer);
+}
+
+#[test]
+fn what_led_to_no_alert_is_found_only_when_somebody_asks_for_it() {
+    let b = built();
+    let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let dog = ask("Was there a dog last night?");
+    assert!(dog.abstained && dog.citations.is_empty() && dog.answer.contains("seen without an alert"), "{}", dog.answer);
+    let ignored = ask("Which animals were ignored?");
+    assert!(!ignored.abstained && ignored.citations.iter().any(|c| c.ref_id.starts_with("x01")), "{}", ignored.answer);
+}
+
+#[test]
+fn a_bus_that_the_camera_calls_a_truck_is_found_with_a_note() {
+    let b = built();
+    let a = ask(&b, "How many buses waited at the dock yesterday?", None, &|_, _, _| Ok(true));
+    assert!(!a.abstained && a.answer.contains("all vehicles are listed") && a.citations.len() == 2, "{}", a.answer);
+}

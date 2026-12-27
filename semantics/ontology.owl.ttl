@@ -3,7 +3,7 @@
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
-<https://arivien.local/ns> a owl:Ontology ; owl:versionInfo "ontology-1.1.0" .
+<https://arivien.local/ns> a owl:Ontology ; owl:versionInfo "ontology-1.2.0" .
 
 arv:Event a owl:Class .
 arv:HighRiskEvent a owl:Class ; rdfs:subClassOf arv:Event ; rdfs:comment "A person must decide. Same list as high_risk_events in policies/policy.json." .
@@ -14,6 +14,7 @@ arv:VehicleDwell a owl:Class ; rdfs:subClassOf arv:Event .
 arv:Loitering a owl:Class ; rdfs:subClassOf arv:Event .
 arv:PersonEntered a owl:Class ; rdfs:subClassOf arv:Event .
 arv:VehicleEntered a owl:Class ; rdfs:subClassOf arv:Event .
+arv:ObjectEntered a owl:Class ; rdfs:subClassOf arv:Event .
 arv:PersonPresence a owl:Class ; rdfs:subClassOf arv:Event .
 arv:Unclassified a owl:Class ; rdfs:subClassOf arv:Event .
 

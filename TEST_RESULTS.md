@@ -1,41 +1,47 @@
 # Test results
 
-Version 0.6.0, run on 24 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
+Version 0.7.0, run on 27 December 2026 on Windows 11 with Ubuntu 26.04 in WSL2, Docker 29.1.3,
 Compose 2.40.3 and Rust 1.100.1. Every line was executed, on a separate copy of the repository with
-its own volumes. Lines 14 to 17 are from version 0.5.0 and were not repeated.
+its own volumes. Lines 15 to 20 and 24 are from the versions 0.5.0 and 0.6.0 and were not repeated.
 
 **The images were not built with the Dockerfiles of this version.** That needs a download of packages.
 The programs were compiled in the same Rust image, without network, and copied onto the images of
-version 0.5. CI has to show that the Dockerfiles work, also the two new ones. Clippy and `cargo audit`
-run only in CI.
+version 0.5. CI has to show that the Dockerfiles work. Clippy and `cargo audit` run only in CI.
+
+**The camera was a public test photo that moves**, sent the way a webcam sends its pictures. No real
+network camera, phone, Telegram, Home Assistant or iPhone was here.
 
 | No. | What | Key output | Result |
 |---|---|---|---|
-| 1 | `cargo test --workspace` | 176 tests passed, 0 failed | Pass |
+| 1 | `cargo test --workspace` | 192 tests passed, 0 failed | Pass |
 | 2 | golden events, part of line 1 | 200 of 200 cases | Pass |
 | 3 | `cargo fmt --all --check` | no difference | Pass |
 | 4 | `make policy-check` | `PASS: 18/18` | Pass |
-| 5 | `scripts/install.sh --network` on an empty system, then once more | healthy after 40 s, the page opens over the network address with its certificate | Pass |
+| 5 | `scripts/install.sh --network` on an empty system, then once more | healthy after 42 s, the page opens over the network address and the certificate is checked | Pass |
 | 6 | `make smoke` | `SMOKE TEST PASSED` | Pass |
-| 7 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 61 checks | Pass |
-| 8 | `make settings-test`: login, roles, saving, a new area leads to an alert, Home Assistant hears it, undo | `SETTINGS TEST PASSED`, 21 checks | Pass |
-| 9 | `make rag-eval` | `RAG EVALUATION PASSED` | Pass |
-| 10 | `make semantics-validate`, `make shacl-check` | `semantics ok`; 25 cases, 0 wrong | Pass |
-| 11 | backup and restore, with a password changed in between | 17 events and 12 alerts before and after, the old password counts again and the newer one is refused | Pass |
-| 12 | an old password sent 12 times, then the right one | 12 times refused, then let in | Pass |
-| 13 | by hand with a webcam and Frigate 0.18.4: setup guide, ready setup, area drawn on the picture, alerts, reports, users | alerts of real people in the drawn area | Pass |
-| 14 | a local language model chooses the steps | 3 events, see below | Pass, with limits |
-| 15 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
-| 16 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid | Pass |
-| 17 | dashboard and screen, with three services stopped on purpose | the held event and both failures are shown | Pass |
-| 18 | test message to a phone | arrived at a pretend phone service | Pass, **no real phone** |
-| 19 | Home Assistant | a pretend broker got the areas, the alert and the picture | Pass, **no real Home Assistant** |
-| 20 | network cameras, ONVIF, search for cameras | - | **Not tested: no such camera here** |
-| 21 | codes for the phone, 11 lengths | all read back by the QR reader of OpenCV | Pass |
-| 22 | update of an installation of version 0.5.0 | all parts healthy, its events and alerts are still there, a new alert came from the webcam | Pass |
+| 7 | `make acceptance` | `ACCEPTANCE TEST PASSED`, 61 checks. Run shortly before the last small changes: words of one answer, place of a name, installer | Pass |
+| 8 | `make settings-test`: door, certificate, no video without a login, roles, saving, a new area leads to an alert, Home Assistant hears it, question about what gave no alert, undo | `SETTINGS TEST PASSED`, 29 checks | Pass |
+| 9 | `make rag-eval`, `make semantics-validate`, `make shacl-check` | passed; `semantics ok`; 25 cases, 0 wrong | Pass |
+| 10 | live video in the browser | 10 s of video in 10 s, 0.1 s waiting in the browser. The way from the camera is not in this number | Pass |
+| 11 | area with 8 corners drawn by mouse, corner added and moved, saved | saved in 0.4 s, counts 1.1 s later, no camera starts again | Pass |
+| 12 | recordings: day, sightings, play | a piece plays from the chosen moment | Pass, **not in Safari** |
+| 13 | alert and blurred picture to a pretend phone service; address `127.0.0.1` for a broker on the same computer | both arrive; connected after 4.6 s; a wrong port is explained on the page | Pass, **no real phone, Telegram or Home Assistant** |
+| 14 | update of an installation of version 0.6.0, on a copy of its data | 55 events and 40 alerts are still there, a new certificate, line 8 passes on it | Pass |
+| 15 | an old password sent 12 times, then the right one | 12 times refused, then let in | Pass |
+| 16 | a local language model chooses the steps | 3 events, see below | Pass, with limits |
+| 17 | a local vision model describes blurred pictures | nothing useful, see below | **Not good enough, off** |
+| 18 | profile `obs`: Prometheus asked over its API | 10 of 10 targets up, 12 of 12 alert rules valid | Pass |
+| 19 | screen, with three services stopped on purpose | the held event and both failures are shown | Pass |
+| 20 | codes for the phone, 11 lengths | all read back by the QR reader of OpenCV | Pass |
+| 21 | `:8445` without and with `install.sh --dashboards` | a page that says how to switch them on; then Grafana | Pass |
+| 22 | backup and restore, with a password changed in between | 20 events and 13 alerts before and after, the old password counts again and the newer one is refused | Pass |
+| 23 | network cameras, H.265, ONVIF, search for cameras | - | **Not tested: no such camera here** |
+| 24 | by hand with a real webcam and Frigate 0.18.4: setup guide, ready setup, area drawn on the picture, alerts, reports, users | alerts of real people in the drawn area | Pass |
 
-The first run of line 7 failed: another program still sent an old password from the same address, and
-that locked the right one out for five minutes. The same wrong password now counts once (line 12).
+What these runs found, and unit tests had not: the login check waited for ever when a browser opened live
+video; recordings of simple webcams could not be played; Frigate refused new areas because of the
+first character of its file, and started again each time; an update kept the old version number and a
+certificate that no browser can trust. All are fixed.
 
 The states of all capabilities are counted in [docs/00-coverage.md](docs/00-coverage.md).
 

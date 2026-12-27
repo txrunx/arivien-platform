@@ -53,6 +53,16 @@ impl Home {
         format!("arivien_{}", if self.id.is_empty() { "site" } else { &self.id })
     }
 
+    /// "This computer" means the computer, not the container that this program runs in.
+    pub fn address(&self) -> String {
+        let here = self.host == "localhost" || self.host.starts_with("127.") || self.host == "::1";
+        if here {
+            "host.docker.internal".into()
+        } else {
+            self.host.clone()
+        }
+    }
+
     pub fn topic(&self, what: &str) -> String {
         format!("arivien/{}/{what}", self.node())
     }
@@ -138,7 +148,7 @@ pub fn trouble(e: &str) -> &'static str {
     if has(&["badusername", "notauthorized", "not authorized", "bad user"]) {
         "Home Assistant refuses the user name or the password."
     } else if has(&["refused"]) {
-        "A computer answers, but no MQTT broker on this port. Is the add-on \"Mosquitto broker\" running?"
+        "A computer answers at this address, but no MQTT broker runs there. Install and start \"Mosquitto broker\" in Home Assistant, and check the port (1883)."
     } else if has(&["lookup", "resolve", "name or service"]) {
         "This name is not known in the network. Use the number of Home Assistant, for example 192.168.1.10."
     } else {
@@ -154,6 +164,12 @@ mod tests {
         serde_json::from_value(json!({"on": true, "id": "ab12", "host": "h", "port": 1883, "pictures": true, "site": "Plant 1", "link": "https://10.0.0.5:8443",
             "areas": {"store": {"name": "Medicine store", "kind": "closed"}, "door": {"name": "Door", "kind": "watched"}, "line": {"name": "Line", "kind": "counted"}}, "cameras": {"cam1": "Camera 1"}}))
         .unwrap()
+    }
+
+    #[test]
+    fn this_computer_is_not_the_container() {
+        assert_eq!(home().address(), "h");
+        assert_eq!(Home { host: "127.0.0.1".into(), ..home() }.address(), "host.docker.internal");
     }
 
     #[test]

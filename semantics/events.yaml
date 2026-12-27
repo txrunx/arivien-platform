@@ -1,6 +1,6 @@
 # Labels are words from glossary.ttl: "vehicle" includes car, truck and bus.
 # First matching rule wins. min_duration_s is optional; thresholds.yaml has the default.
-version: "events-1.2.0"
+version: "events-1.3.0"
 rules:
   - { event_type: unauthorized_presence, labels: [person], zone_classes: [restricted] }
   # Dwell alone cannot prove concealment. It only asks a person to look, never accuses.
@@ -9,5 +9,8 @@ rules:
   - { event_type: vehicle_dwell, labels: [vehicle], zone_classes: [loading], min_duration_s: 30 }
   - { event_type: person_entered, labels: [person], zone_classes: [watched] }
   - { event_type: vehicle_entered, labels: [vehicle], zone_classes: [watched] }
+  # if_asked: only in zones that name the label in "also" (settings page: "What else counts here?").
+  - { event_type: vehicle_entered, labels: [vehicle], zone_classes: [restricted, high_value, public, loading], if_asked: true }
+  - { event_type: object_entered, labels: [animal, thing], zone_classes: [watched, restricted, high_value, public, loading], if_asked: true }
 # Only these may become alerts. Everything else is stored and suppressed.
-actionable: [unauthorized_presence, potential_concealment, loitering, vehicle_dwell, person_entered, vehicle_entered]
+actionable: [unauthorized_presence, potential_concealment, loitering, vehicle_dwell, person_entered, vehicle_entered, object_entered]

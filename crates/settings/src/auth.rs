@@ -142,6 +142,9 @@ impl Door {
 
     /// Is it the right password? Err says how long to wait.
     fn check(&self, from: &str, name: &str, password: &str) -> Result<Option<Person>, u32> {
+        // A phone likes to write Admin.
+        let small = name.to_lowercase();
+        let name = if !self.lock().users.contains_key(name) && self.lock().users.contains_key(&small) { &small } else { name };
         let who = format!("{from} {name}");
         let _one = self.slow.lock().unwrap_or_else(|e| e.into_inner());
         {
@@ -290,6 +293,14 @@ mod tests {
         assert!(again.users()[0].2);
         again.set_user("admin", Some("a-better-one"), None).unwrap();
         assert!(again.by_cookie(&cookie).is_none() && !again.users()[0].2);
+    }
+
+    #[test]
+    fn a_large_letter_in_the_name_does_no_harm() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        assert!(door.sign_in("a", "Admin", FIRST, false).unwrap().is_some());
+        assert_eq!(door.sign_in("a", "Root", FIRST, false), Ok(None));
     }
 
     #[test]

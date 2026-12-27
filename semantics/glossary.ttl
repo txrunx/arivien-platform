@@ -4,7 +4,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 
-arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.2.0" .
+arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.3.0" .
 
 # ---- what a camera sees. The words include Frigate's own labels ----
 arv:Person a skos:Concept ; skos:prefLabel "person"@en ;
@@ -16,11 +16,32 @@ arv:Bus a skos:Concept ; skos:prefLabel "bus"@en ; skos:altLabel "buses"@en ; sk
 arv:Motorcycle a skos:Concept ; skos:prefLabel "motorcycle"@en ; skos:altLabel "motorcycles"@en, "motorbike"@en, "motorbikes"@en, "scooter"@en ; skos:broader arv:Vehicle .
 # Only with a detection model that knows it.
 arv:Forklift a skos:Concept ; skos:prefLabel "forklift"@en ; skos:altLabel "forklifts"@en ; skos:broader arv:Vehicle .
-arv:Bicycle a skos:Concept ; skos:prefLabel "bicycle"@en ; skos:altLabel "bike"@en, "bikes"@en, "bicycles"@en .
 arv:Animal a skos:Concept ; skos:prefLabel "animal"@en ; skos:altLabel "animals"@en .
 arv:Dog a skos:Concept ; skos:prefLabel "dog"@en ; skos:altLabel "dogs"@en ; skos:broader arv:Animal .
 arv:Cat a skos:Concept ; skos:prefLabel "cat"@en ; skos:altLabel "cats"@en ; skos:broader arv:Animal .
 arv:Bird a skos:Concept ; skos:prefLabel "bird"@en ; skos:altLabel "birds"@en ; skos:broader arv:Animal .
+arv:Horse a skos:Concept ; skos:prefLabel "horse"@en ; skos:altLabel "horses"@en ; skos:broader arv:Animal .
+arv:Cow a skos:Concept ; skos:prefLabel "cow"@en ; skos:altLabel "cows"@en, "cattle"@en ; skos:broader arv:Animal .
+arv:Sheep a skos:Concept ; skos:prefLabel "sheep"@en ; skos:broader arv:Animal .
+arv:Elephant a skos:Concept ; skos:prefLabel "elephant"@en ; skos:altLabel "elephants"@en ; skos:broader arv:Animal .
+arv:Bear a skos:Concept ; skos:prefLabel "bear"@en ; skos:altLabel "bears"@en ; skos:broader arv:Animal .
+# Things that the camera program can be asked to look for (settings page, "More to look for").
+arv:Thing a skos:Concept ; skos:prefLabel "thing"@en ; skos:altLabel "things"@en, "object"@en, "objects"@en .
+arv:Bicycle a skos:Concept ; skos:prefLabel "bicycle"@en ; skos:altLabel "bike"@en, "bikes"@en, "bicycles"@en ; skos:broader arv:Thing .
+arv:Boat a skos:Concept ; skos:prefLabel "boat"@en ; skos:altLabel "boats"@en ; skos:broader arv:Thing .
+arv:Train a skos:Concept ; skos:prefLabel "train"@en ; skos:altLabel "trains"@en ; skos:broader arv:Thing .
+arv:Airplane a skos:Concept ; skos:prefLabel "airplane"@en ; skos:altLabel "airplanes"@en, "plane"@en, "planes"@en ; skos:broader arv:Thing .
+arv:Backpack a skos:Concept ; skos:prefLabel "backpack"@en ; skos:altLabel "backpacks"@en, "rucksack"@en ; skos:broader arv:Thing .
+arv:Handbag a skos:Concept ; skos:prefLabel "handbag"@en ; skos:altLabel "handbags"@en ; skos:broader arv:Thing .
+arv:Suitcase a skos:Concept ; skos:prefLabel "suitcase"@en ; skos:altLabel "suitcases"@en, "luggage"@en ; skos:broader arv:Thing .
+arv:Umbrella a skos:Concept ; skos:prefLabel "umbrella"@en ; skos:altLabel "umbrellas"@en ; skos:broader arv:Thing .
+arv:Bottle a skos:Concept ; skos:prefLabel "bottle"@en ; skos:altLabel "bottles"@en ; skos:broader arv:Thing .
+arv:Cup a skos:Concept ; skos:prefLabel "cup"@en ; skos:altLabel "cups"@en ; skos:broader arv:Thing .
+arv:Knife a skos:Concept ; skos:prefLabel "knife"@en ; skos:altLabel "knives"@en ; skos:broader arv:Thing .
+arv:Scissors a skos:Concept ; skos:prefLabel "scissors"@en ; skos:broader arv:Thing .
+arv:Laptop a skos:Concept ; skos:prefLabel "laptop"@en ; skos:altLabel "laptops"@en ; skos:broader arv:Thing .
+arv:CellPhone a skos:Concept ; skos:prefLabel "cell phone"@en ; skos:altLabel "cell phones"@en, "mobile phone"@en, "mobile phones"@en ; skos:broader arv:Thing .
+arv:Book a skos:Concept ; skos:prefLabel "book"@en ; skos:altLabel "books"@en ; skos:broader arv:Thing .
 
 # ---- what happened ----
 arv:UnauthorizedPresence a skos:Concept ; skos:prefLabel "unauthorized presence"@en ;
@@ -37,6 +58,8 @@ arv:PersonEntered a skos:Concept ; skos:prefLabel "person entered"@en ;
   skos:altLabel "person came in"@en, "people entered"@en, "people came in"@en ; skos:exactMatch arv:person_entered .
 arv:VehicleEntered a skos:Concept ; skos:prefLabel "vehicle entered"@en ;
   skos:altLabel "vehicle came in"@en, "vehicles entered"@en, "vehicles came in"@en ; skos:exactMatch arv:vehicle_entered .
+arv:ObjectEntered a skos:Concept ; skos:prefLabel "object entered"@en ;
+  skos:altLabel "animal or object seen"@en, "object seen"@en, "animal seen"@en ; skos:exactMatch arv:object_entered .
 arv:PersonPresence a skos:Concept ; skos:prefLabel "person presence"@en ; skos:exactMatch arv:person_presence .
 
 # ---- places ----

@@ -50,10 +50,12 @@ Please know before you show it to anybody:
 | `clip` | What a vision model said about a blurred picture. Empty unless one is connected | One sentence | `clip:1797993812.7-abc:loitering` |
 
 **Never in the index:** raw camera messages, names, number plates, faces, pictures and their
-addresses, notes that people write with an answer, and events that were suppressed or held.
+addresses, and notes that people write with an answer.
 
-A suppressed event cannot be found by a question. The answer says so, because "nothing found"
-does not prove that nothing happened.
+**Events that gave no alert** are in a table of their own (`quiet`), not in the index. Only a question
+that asks for them finds them: "What was ignored today?" The answer names the rule that stopped each
+one. An answer that finds nothing says what was looked for, mentions such events, and says that
+"nothing found" does not prove that nothing happened.
 
 ## 2. Basic RAG
 

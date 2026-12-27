@@ -35,6 +35,9 @@ struct Zone {
     /// smaller one says more about the place.
     #[serde(default = "whole")]
     size: f64,
+    /// Words of the glossary that count here too, for the rules with `if_asked`.
+    #[serde(default)]
+    also: Vec<String>,
 }
 
 fn whole() -> f64 {
@@ -128,6 +131,9 @@ struct Rule {
     labels: Vec<String>,
     zone_classes: Vec<String>,
     min_duration_s: Option<f64>,
+    /// Applies only in zones whose `also` names the label.
+    #[serde(default)]
+    if_asked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +192,9 @@ impl Semantics {
                 return Err(format!("events.yaml: the label {l:?} is not in glossary.ttl"));
             }
         }
+        if let Some(word) = self.zones.zones.values().flat_map(|z| &z.also).find(|w| self.glossary.resolve(w).is_none()) {
+            return Err(format!("zones.yaml: {word:?} is not in glossary.ttl"));
+        }
         let t = &self.thresholds;
         if !std::iter::once(&t.min_score).chain(t.min_score_by_event.values()).all(|s| (0.0..=1.0).contains(s)) {
             return Err("thresholds.yaml: scores must be between 0 and 1".into());
@@ -232,6 +241,11 @@ impl Semantics {
         !self.zones.closed_on.contains(&t.date_naive()) && zone.open.iter().any(|h| h.contain(t.weekday(), t.time()))
     }
 
+    /// Is this zone inside its opening hours, so that its rule has a pause?
+    pub fn paused(&self, zone: &str, at: f64) -> bool {
+        self.zones.zones.get(zone).is_some_and(|z| self.is_open(z, at))
+    }
+
     pub fn actionable(&self, t: EventType) -> bool {
         self.events.actionable.contains(&t)
     }
@@ -263,7 +277,8 @@ impl Semantics {
         let mut waiting = None;
         for r in self.events.rules.iter().filter(|r| r.labels.iter().any(means)) {
             let known = zones.iter().filter_map(|name| Some((name, self.zones.zones.get(name)?)));
-            let hits = known.filter(|(_, z)| r.zone_classes.contains(&z.class) && !self.is_open(z, at));
+            let asked = |z: &Zone| !r.if_asked || z.also.iter().any(means);
+            let hits = known.filter(|(_, z)| r.zone_classes.contains(&z.class) && asked(z) && !self.is_open(z, at));
             let reached = |name: &str| duration_s >= self.min_duration(r.event_type, Some(name));
             // One that already counts, then one that alerts, then the smallest.
             let order = |(name, z): &(&String, &Zone)| (!reached(name), !z.alert, z.size);
@@ -343,6 +358,20 @@ mod tests {
         assert_eq!((kind("person"), kind("truck"), kind("motorcycle")), (EventType::PersonEntered, EventType::VehicleEntered, EventType::VehicleEntered));
         // A closed area that the same person stands in counts first.
         assert_eq!(s.classify("person", &["parking".into(), "after_hours".into()], 6.0, 0.0).event_type, EventType::UnauthorizedPresence);
+    }
+
+    #[test]
+    fn animals_and_things_count_only_where_somebody_asked_for_them() {
+        let dir = copy_with("zones.yaml", "stock_room: { class: restricted }", "stock_room: { class: restricted, also: [animal, bottle] }");
+        let s = Semantics::load(dir.path()).unwrap();
+        let kind = |label: &str, zone: &str| s.classify(label, &[zone.into()], 6.0, 0.0).event_type;
+        assert_eq!((kind("dog", "stock_room"), kind("bottle", "stock_room")), (EventType::ObjectEntered, EventType::ObjectEntered));
+        assert_eq!(
+            (kind("dog", "after_hours"), kind("cup", "stock_room"), kind("truck", "stock_room")),
+            (EventType::Unclassified, EventType::Unclassified, EventType::Unclassified)
+        );
+        assert_eq!(kind("person", "stock_room"), EventType::UnauthorizedPresence);
+        assert!(Semantics::load(copy_with("zones.yaml", "{ class: high_value }", "{ class: high_value, also: [unicorn] }").path()).is_err());
     }
 
     #[test]

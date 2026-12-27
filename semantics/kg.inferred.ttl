@@ -1,4 +1,4 @@
-# Made by: make kg-infer. Do not edit. ontology-1.1.0;kg-1.2.0;glossary-1.2.0;shapes-1.0.0
+# Made by: make kg-infer. Do not edit. ontology-1.2.0;kg-1.2.0;glossary-1.3.0;shapes-1.0.0
 <https://arivien.local/id/camera/dock> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://arivien.local/ns#Camera> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#hangsIn> <https://arivien.local/id/zone/loading_dock> .
 <https://arivien.local/id/camera/dock> <https://arivien.local/ns#isCameraOf> <https://arivien.local/id/site/main> .

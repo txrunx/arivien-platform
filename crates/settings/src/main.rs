@@ -66,6 +66,35 @@ impl Recorder for Frigate {
         ureq::post(&format!("{}/api/restart", self.0)).timeout(Duration::from_secs(10)).call().is_ok()
     }
 
+    fn areas(&self, cameras: &[(String, Value)]) -> bool {
+        let Some((first, _)) = cameras.first() else { return true };
+        // The file is saved already. Frigate reads it again when any value is set, so this sets
+        // one to what it is, and says that the areas are new.
+        let config = self.get("/api/config", 10).call().ok().and_then(|r| read(r).ok()).unwrap_or_default();
+        let name = config["cameras"][first]["friendly_name"].clone();
+        let body = json!({"requires_restart": 0, "update_topic": "config/cameras/*/zones", "config_data": {"cameras": {first: {"friendly_name": name}}}});
+        name.is_string()
+            && ureq::put(&format!("{}/api/config/set", self.0))
+                .timeout(Duration::from_secs(20))
+                .set("Content-Type", "application/json")
+                .send_string(&body.to_string())
+                .is_ok()
+    }
+
+    fn recorded(&self, camera: &str, from: u64, to: u64) -> Result<Value, String> {
+        let r = self.get(&format!("/api/{camera}/recordings"), 20).query("after", &from.to_string()).query("before", &to.to_string());
+        r.call().map_err(trouble).and_then(read)
+    }
+
+    fn seen(&self, camera: &str, span: Option<(u64, u64)>) -> Result<Value, String> {
+        let r = self.get("/api/events", 20).query("cameras", camera).query("include_thumbnails", "0").query("limit", "1000");
+        let r = match span {
+            Some((from, to)) => r.query("after", &from.to_string()).query("before", &to.to_string()),
+            None => r.query("in_progress", "1"),
+        };
+        r.call().map_err(trouble).and_then(read)
+    }
+
     fn stats(&self) -> Option<Value> {
         self.get("/api/stats", 2).call().ok().and_then(|r| read(r).ok())
     }
@@ -112,9 +141,16 @@ fn main() {
         frigate: place("FRIGATE_OUT", "/frigate"),
         phone: place("PHONE_OUT", "/phone"),
         home: place("HOME_OUT", "/home-assistant"),
+        certificate: place("CERTIFICATE_FILE", "/run/secrets/tls_ca"),
     };
     if first == "--add-user" {
         return add_user(&places);
+    }
+    if first == "--first-password" {
+        // yes: admin still signs in with the password that the installation made
+        let users = std::fs::read_to_string(places.own.join("users.json")).unwrap_or_default();
+        let users: Value = serde_json::from_str(&users).unwrap_or_default();
+        return println!("{}", if users["admin"]["first_password"] == true { "yes" } else { "no" });
     }
     let proxy_key = secret("PROXY_KEY_FILE", "/run/secrets/console_proxy_key");
     assert!(proxy_key.len() >= 32, "the proxy key is too short");
@@ -159,13 +195,18 @@ fn main() {
             }
         }
     });
-    let watched = app.clone();
+    let (watched, dashboards) = (app.clone(), web::url("GRAFANA_URL", "http://grafana:3000"));
     std::thread::spawn(move || loop {
         let parts: BTreeMap<_, _> = PARTS
             .iter()
             .map(|(host, name)| (*name, ureq::get(&format!("http://{host}:9100/metrics")).timeout(Duration::from_secs(2)).call().is_ok()))
             .collect();
-        watched.heard()["parts"] = json!(parts);
+        let up = ureq::get(&format!("{dashboards}/api/health")).timeout(Duration::from_secs(2)).call().is_ok();
+        {
+            let mut heard = watched.heard();
+            heard["parts"] = json!(parts);
+            heard["dashboards"] = json!(up);
+        }
         // A change in the files counts too, as long as nobody saved on the screen.
         let trouble = watched.sync().err();
         if let Some(e) = &trouble {
@@ -202,7 +243,8 @@ fn add_user(places: &Places) {
 
 fn answer(app: &App, mut request: tiny_http::Request) {
     let mut body = String::new();
-    let readable = request.as_reader().take(LARGEST_BODY).read_to_string(&mut body).is_ok();
+    // Only a POST has a body. A live connection never ends, and reading it would wait for ever.
+    let readable = request.method() != &tiny_http::Method::Post || request.as_reader().take(LARGEST_BODY).read_to_string(&mut body).is_ok();
     let header = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map_or("", |h| h.value.as_str()).to_string();
     let (method, url) = (request.method().to_string(), request.url().to_string());
     let path = url.split('?').next().unwrap_or("/");

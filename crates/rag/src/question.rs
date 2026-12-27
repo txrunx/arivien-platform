@@ -28,7 +28,42 @@ pub struct Question {
     /// All words, for the search in texts.
     pub words: Vec<String>,
     pub private: bool,
+    /// "How many"
+    pub count: bool,
+    /// "Right now": the last minutes, and a hint to the live picture
+    pub now: bool,
+    /// Asks for what led to no alert
+    pub quiet: bool,
+    /// How an event was answered, as its text says it
+    pub answered: Option<&'static str>,
 }
+
+/// The last minutes count as now: an event is stored a moment after it began.
+const NOW_S: f64 = 600.0;
+const NOW: [&str; 6] = ["right now", "just now", "at the moment", "at this moment", "currently", "now"];
+const COUNT: [&str; 3] = ["how many", "number of", "count"];
+const QUIET: [&str; 9] =
+    ["suppressed", "ignored", "not reported", "gave no alert", "led to no alert", "without an alert", "without alert", "filtered out", "no alert"];
+const ANSWERED: [(&str, &str); 18] = [
+    ("false alarms", "answered as a false alarm"),
+    ("false alarm", "answered as a false alarm"),
+    ("false alerts", "answered as a false alarm"),
+    ("false alert", "answered as a false alarm"),
+    ("real alarms", "confirmed as real"),
+    ("real alarm", "confirmed as real"),
+    ("real alerts", "confirmed as real"),
+    ("real alert", "confirmed as real"),
+    ("confirmed", "confirmed as real"),
+    ("were real", "confirmed as real"),
+    ("was real", "confirmed as real"),
+    ("are real", "confirmed as real"),
+    ("waiting for an answer", "waits for an answer"),
+    ("wait for an answer", "waits for an answer"),
+    ("need an answer", "waits for an answer"),
+    ("not answered", "waits for an answer"),
+    ("unanswered", "waits for an answer"),
+    ("open alerts", "waits for an answer"),
+];
 
 struct Words {
     all: Vec<String>,
@@ -206,6 +241,9 @@ impl Question {
         let any = |w: &Words, list: &[String]| list.iter().any(|p| w.find(p).is_some());
         q.private = any(&w, &c.words.private);
         let (document, summary) = (any(&w, &c.words.document), any(&w, &c.words.summary));
+        q.count = COUNT.iter().any(|p| w.take(p).is_some());
+        q.quiet = QUIET.iter().any(|p| w.take(p).is_some());
+        q.answered = ANSWERED.iter().find(|(p, _)| w.take(p).is_some()).map(|(_, state)| *state);
         let nearby = c.words.nearby.iter().any(|p| w.take(p).is_some());
         for p in c.words.summary.iter().chain(["look like".into(), "looked like".into()].iter()) {
             w.take(p);
@@ -230,6 +268,9 @@ impl Question {
             }
         }
         (q.range, q.clock) = when(&mut w, now, s.timezone());
+        if q.range.is_none() && NOW.iter().any(|p| w.take(p).is_some()) {
+            (q.now, q.range) = (true, Some((now - NOW_S, now)));
+        }
 
         for camera in cameras {
             let name = plain(&camera.replace('_', " "));
@@ -281,8 +322,17 @@ impl Question {
         }
         q.concepts = concepts;
         q.rest = rest.into_iter().filter(|w| !is_stop(w) && w.parse::<f64>().is_err()).collect();
+        // "Trucks that waited" is one kind of event.
+        let vehicles = !q.labels.is_empty() && q.labels.iter().all(|l| s.glossary.is_a(l, "Vehicle"));
+        if vehicles && q.event_types.is_none() && !document {
+            let before = q.rest.len();
+            q.rest.retain(|w| !["wait", "park", "stood"].contains(&stem(w).as_str()));
+            if q.rest.len() < before {
+                q.event_types = event_type("VehicleDwell").map(|t| [t].into());
+            }
+        }
 
-        let narrow = q.zones.is_some() || q.cameras.is_some() || q.event_types.is_some() || !q.labels.is_empty();
+        let narrow = q.zones.is_some() || q.cameras.is_some() || q.event_types.is_some() || !q.labels.is_empty() || q.answered.is_some() || q.quiet;
         q.route = if !c.flags.routing {
             Route::Semantic
         } else if document {
@@ -307,7 +357,8 @@ impl Question {
 }
 
 fn event_type(concept: &str) -> Option<String> {
-    let known = ["UnauthorizedPresence", "PotentialConcealment", "Loitering", "VehicleDwell", "PersonEntered", "VehicleEntered", "PersonPresence"];
+    let known =
+        ["UnauthorizedPresence", "PotentialConcealment", "Loitering", "VehicleDwell", "PersonEntered", "VehicleEntered", "ObjectEntered", "PersonPresence"];
     known.contains(&concept).then(|| {
         let mut out = String::new();
         for c in concept.chars() {

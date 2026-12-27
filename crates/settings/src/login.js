@@ -12,7 +12,7 @@ $('form').onsubmit=async e=>{
   try{
     const r=await fetch('/login/in',{method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify({name:$('name').value,password:$('password').value,stay:$('stay').checked})});
     if(r.ok)return location.replace(target());
-    say((await r.json()).error||'Signing in did not work.');$('password').select();
+    const typed=$('password').value;say(((await r.json()).error||'Signing in did not work.')+(r.status===401&&typed!==typed.trim()?' There is a space at the start or the end of the password.':''));$('password').select();
   }catch{say('No connection to Arivien.')}
   $('go').disabled=false;$('go').textContent='Sign in';
 };

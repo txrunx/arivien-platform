@@ -44,6 +44,8 @@ pub enum EventType {
     /// Somebody or a vehicle in an area that only reports: an entrance, a counter, a car park.
     PersonEntered,
     VehicleEntered,
+    /// An animal or a thing that somebody asked for, in a watched or closed area.
+    ObjectEntered,
     PersonPresence,
     Unclassified,
 }
@@ -238,6 +240,7 @@ pub fn title(event_type: &str) -> &'static str {
         "vehicle_dwell" => "Vehicle waits at the dock",
         "person_entered" => "Person came in",
         "vehicle_entered" => "Vehicle came in",
+        "object_entered" => "Animal or object seen",
         _ => "New alert",
     }
 }

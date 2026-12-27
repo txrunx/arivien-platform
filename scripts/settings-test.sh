@@ -44,6 +44,16 @@ $core restart -t 3 arivien-settings >/dev/null 2>&1
 wait_text "a login made at the computer works" 'as "$admin" GET /settings/api/public' '"person":"tester"'
 docker compose --profile dev up -d --wait --no-deps home-stub >/dev/null 2>&1
 
+# ---- the door ----
+expect "http:// goes on to https://" "$(curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8443/live)" "308 https://127.0.0.1:8443/live"
+has "everybody can load the certificate of the site" "$(as - GET /login/certificate.crt)" "BEGIN CERTIFICATE"
+expect "with it the browser has nothing to warn about" "$(curl -s --max-time 10 --cacert certs/ca.crt -o /dev/null -w '%{http_code}' https://localhost:8443/login)" 200
+day=$((now / 86400 * 86400))
+for p in stream/gate live/gate "film/gate/$day/$((day + 60))" "hls/gate/$day/$((day + 60))/master.m3u8"; do
+  code=$(curl -sk --http1.1 --max-time 10 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$base/camera/$p")
+  expect "no login, no video: ${p%%/*}" "$code" 401
+done
+
 # ---- who may do what ----
 has "no settings without a login" "$(as - GET /settings/api/state)" "Sign in first"
 as "$admin" '{"name":"looker","password":"looker-test-1","role":"viewer"}' /settings/api/users >/dev/null
@@ -83,6 +93,7 @@ wait_text "9 seconds in an area with 8 are an alert" 'decision nine' pass
 wait_text "7 seconds are none" 'decision seven' suppress
 wait_text "an area that only counts gives no alert" 'decision door' suppress
 wait_text "the report counts the visit" 'as "$admin" GET "/api/report?from=$((now - 3600))&to=$((now + 3600))"' '"area":"test_door"'
+wait_text "what gave no alert can be asked for" 'as "$admin" "{\"question\":\"What was ignored in the test store?\"}" /api/ask' "too short"
 wait_text "the area goes on in Home Assistant" 'cat "$dir/heard"' "/area/test_store ON"
 found=$(heard)
 has "Home Assistant finds the area by itself" "$found" "/area_test_store/config"

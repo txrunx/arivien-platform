@@ -18,7 +18,7 @@ RUN apt-get update \
  && install -d -o arivien -g arivien -m 0750 /data /raw /backup /index /settings /semantics /frigate /phone /home-assistant
 COPY --from=build /arivien-settings /usr/local/bin/arivien-settings
 USER arivien
-ARG VERSION=0.6.0
+ARG VERSION=0.7.0
 ARG COMMIT=unknown
 LABEL org.opencontainers.image.title="arivien-settings" org.opencontainers.image.version="$VERSION" org.opencontainers.image.revision="$COMMIT"
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \

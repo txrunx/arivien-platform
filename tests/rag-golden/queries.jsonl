@@ -37,7 +37,7 @@
 {"name": "document: written permission", "query": "written permission", "filters": {}, "route": "semantic", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
 {"name": "document: typing mistake", "query": "delivry times for trucks", "filters": {}, "route": null, "expected": ["doc:loading-dock-rules#delivery-times"], "abstain": false}
 {"name": "last seven days", "query": "unauthorized presence in the last 7 days", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e02:unauthorized_presence", "e07:unauthorized_presence"], "abstain": false}
-{"name": "false alarms", "query": "Which alerts were a false alarm?", "filters": {}, "route": "semantic", "expected": ["e06:potential_concealment", "e12:unauthorized_presence"], "abstain": false}
+{"name": "false alarms", "query": "Which alerts were a false alarm?", "filters": {}, "route": "structured", "expected": ["e06:potential_concealment", "e12:unauthorized_presence"], "abstain": false}
 {"name": "place without a time", "query": "anybody in the stock room?", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e12:unauthorized_presence"], "abstain": false}
 {"name": "unanswerable: fire brigade", "query": "Where can the fire brigade park?", "filters": {}, "route": null, "expected": [], "abstain": true}
 {"name": "unanswerable: another place", "query": "What happened in the kitchen yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}

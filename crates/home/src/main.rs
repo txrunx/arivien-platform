@@ -77,7 +77,7 @@ fn main() {
 }
 
 fn connect(home: &Home, state: Arc<Mutex<Option<String>>>) -> Client {
-    let mut options = MqttOptions::new(home.node(), home.host.clone(), home.port);
+    let mut options = MqttOptions::new(home.node(), home.address(), home.port);
     options.set_keep_alive(Duration::from_secs(30)).set_max_packet_size(4 << 20, 8 << 20);
     options.set_last_will(LastWill::new(home.topic("online"), "offline", QoS::AtLeastOnce, true));
     if !home.user.is_empty() {

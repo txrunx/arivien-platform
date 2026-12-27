@@ -52,10 +52,11 @@ pub fn semantics(s: &Settings, base: &Path, policies: &Path, to: &Path, revision
             When::Site => &s.site.hours,
             When::Own => &a.open,
         };
-        let times: Map<_, _> = events.iter().map(|e| (e.to_string(), json!(a.seconds))).collect();
+        let entered = matches!(a.kind, Kind::Closed | Kind::Watched | Kind::Counted).then_some(["vehicle_entered", "object_entered"]);
+        let times: Map<_, _> = events.iter().copied().chain(entered.into_iter().flatten()).map(|e| (e.to_string(), json!(a.seconds))).collect();
         list.insert(
             a.id.clone(),
-            json!({"class": class, "open": open, "min_duration_s": times, "alert": a.kind != Kind::Counted, "size": crate::model::surface(&a.points)}),
+            json!({"class": class, "open": open, "min_duration_s": times, "alert": a.kind != Kind::Counted, "size": crate::model::surface(&a.points), "also": a.also}),
         );
     }
     zones["version"] = stamp(&zones);
@@ -115,7 +116,7 @@ fn labels(watch: &BTreeSet<Watch>) -> Vec<&'static str> {
     let of = |w: &Watch| match w {
         Watch::Person => &["person"][..],
         Watch::Vehicle => &["car", "truck", "bus", "motorcycle"],
-        Watch::Animal => &["dog", "cat", "bird"],
+        Watch::Animal => &["dog", "cat", "bird", "cow", "horse", "sheep"],
     };
     watch.iter().flat_map(of).copied().collect()
 }
@@ -135,8 +136,54 @@ pub fn frigate(s: &Settings, base: &Path) -> Result<String, String> {
     f["record"] = json!({"enabled": days > 0, "continuous": {"days": 0}, "motion": {"days": days},
         "alerts": {"retain": {"days": days}}, "detections": {"retain": {"days": days}}});
     f["snapshots"] = json!({"enabled": true, "retain": {"default": s.keep.picture_days}});
+    let streams: Map<_, _> = s.cameras.iter().filter(|c| c.enabled).flat_map(streams).collect();
+    f["go2rtc"] = json!({"streams": streams, "ffmpeg": {"pictures": PICTURES}});
     f["cameras"] = s.cameras.iter().map(|c| (c.id.clone(), camera(c, days > 0))).collect::<Map<_, _>>().into();
-    Ok(f.to_string())
+    Ok(format!("{FIRST_LINE}{f}"))
+}
+
+/// Frigate 0.18 takes a file that begins with `{` for JSON and then fails when areas change.
+const FIRST_LINE: &str = "# Made by the settings page. Changes in this file are overwritten.\n";
+
+/// The end of the name of the big stream. Names of cameras never have two of these.
+pub const LARGE: &str = "--large";
+/// Single pictures carry no time. Without this the video runs at a wrong speed.
+const PICTURES: &str = "-fflags nobuffer -flags low_delay -use_wallclock_as_timestamps 1 -i {input}";
+
+/// No browser plays a recording made of single pictures, so this computer makes video of them.
+/// A key picture every two seconds, for pieces of ten seconds and quick jumps.
+const RECORD_PICTURES: &str = "-f segment -segment_time 10 -segment_format mp4 -reset_timestamps 1 -strftime 1 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*2) -an";
+
+/// A simple camera (many webcams) that sends one picture after the other instead of video.
+fn single_pictures(address: &str) -> bool {
+    address.starts_with("http") && !address.contains(".m3u8") && !address.contains(".flv")
+}
+
+/// Live video for the browser. The camera is asked only while somebody looks. A browser that
+/// does not know the format of the camera gets the second source, made by this computer.
+fn streams(c: &Camera) -> Vec<(String, Value)> {
+    let own = if c.small.is_empty() { &c.address } else { &c.small };
+    let first = if single_pictures(own) { format!("ffmpeg:{}#input=pictures#video=h264", c.stream(true)) } else { c.stream(true) };
+    let mut out = vec![(c.id.clone(), json!([first, format!("ffmpeg:{}#video=h264", c.id)]))];
+    if !c.small.is_empty() && !single_pictures(&c.address) {
+        out.push((format!("{}{LARGE}", c.id), json!([c.stream(false)])));
+    }
+    out
+}
+
+/// Cameras of which only the areas are different. None: something else changed too, so
+/// Frigate must start again.
+pub fn only_areas(before: &str, after: &str) -> Option<Vec<(String, Value)>> {
+    let [mut a, mut b]: [Value; 2] = [serde_yaml::from_str(before).ok()?, serde_yaml::from_str(after).ok()?];
+    let names: Vec<String> = b["cameras"].as_object()?.keys().cloned().collect();
+    let mut out = vec![];
+    for n in names {
+        let (old, new) = (a["cameras"].get_mut(&n)?["zones"].take(), b["cameras"][&n]["zones"].take());
+        if old != new {
+            out.push((n, new));
+        }
+    }
+    (a == b).then_some(out)
 }
 
 fn camera(c: &Camera, record: bool) -> Value {
@@ -145,7 +192,7 @@ fn camera(c: &Camera, record: bool) -> Value {
         let path = c.stream(small);
         let mut i = json!({"path": path, "roles": roles});
         let address = if small { &c.small } else { &c.address };
-        if address.starts_with("http") && !address.contains(".m3u8") && !address.contains(".flv") {
+        if single_pictures(address) {
             i["input_args"] = json!("preset-http-mjpeg-generic");
         }
         i
@@ -163,8 +210,12 @@ fn camera(c: &Camera, record: bool) -> Value {
         detect["height"] = json!(h);
     }
     let zones: Map<_, _> = c.areas.iter().map(|a| (a.id.clone(), json!({"friendly_name": a.name, "coordinates": corners(a)}))).collect();
-    json!({"enabled": c.enabled, "friendly_name": c.name, "ffmpeg": {"inputs": inputs}, "detect": detect, "record": {"enabled": record},
-        "objects": {"track": labels(&c.watch)}, "zones": zones})
+    let mut ffmpeg = json!({"inputs": inputs});
+    if record && single_pictures(&c.address) {
+        ffmpeg["output_args"] = json!({"record": RECORD_PICTURES});
+    }
+    json!({"enabled": c.enabled, "friendly_name": c.name, "ffmpeg": ffmpeg, "detect": detect, "record": {"enabled": record},
+        "objects": {"track": labels(&c.watch).into_iter().chain(c.things.iter().map(String::as_str)).collect::<Vec<_>>()}, "zones": zones})
 }
 
 fn corners(a: &Area) -> String {
@@ -203,7 +254,7 @@ pub fn import(base: &Path, frigate: &Path) -> Result<Settings, String> {
             let seconds = known["min_duration_s"][event].as_f64().or(rule).or(thresholds["min_duration_s"].as_f64()).unwrap_or(5.0).max(5.0);
             let open = texts(&known["open"]);
             let hours = if open.is_empty() { When::Always } else { When::Own };
-            Some(Area { id: zone.clone(), name: title(zone), kind, points: numbers.as_chunks::<2>().0.to_vec(), hours, open, seconds })
+            Some(Area { id: zone.clone(), name: title(zone), kind, points: numbers.as_chunks::<2>().0.to_vec(), hours, open, seconds, also: BTreeSet::new() })
         });
         s.cameras.push(Camera {
             id: id.clone(),
@@ -225,7 +276,7 @@ pub fn import(base: &Path, frigate: &Path) -> Result<Settings, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::example;
+    use crate::model::{tests::example, Also};
     use event_store::EventType;
     use std::path::PathBuf;
 
@@ -266,6 +317,7 @@ mod tests {
                 hours: When::Always,
                 open: vec![],
                 seconds: 9.0,
+                also: [Also::Animal, Also::Thing].into(),
             });
         }
         rendered(&s);
@@ -274,7 +326,7 @@ mod tests {
 
     #[test]
     fn frigate_gets_two_streams_areas_and_the_hardware_of_the_installer() {
-        let f: Value = serde_json::from_str(&frigate(&example(), &root().join("configs/frigate/config.yml")).unwrap()).unwrap();
+        let f: Value = serde_yaml::from_str(&frigate(&example(), &root().join("configs/frigate/config.yml")).unwrap()).unwrap();
         assert!(f["detectors"]["cpu1"].is_object() && f["mqtt"]["host"] == "mosquitto" && f["cameras"]["dock"].is_null());
         let door = &f["cameras"]["back_door"];
         assert_eq!(door["ffmpeg"]["inputs"][0], json!({"path": "rtsp://admin:p%40ss%7B1@192.168.1.20:554/Streaming/Channels/102", "roles": ["detect"]}));
@@ -282,8 +334,57 @@ mod tests {
         assert_eq!(door["zones"]["staff_only"]["coordinates"], "0,0,0.5,0,0.5,1,0,1");
         let other = &f["cameras"]["camera_2"];
         assert_eq!((&other["ffmpeg"]["inputs"][0]["input_args"], &other["record"]["enabled"]), (&json!("preset-http-mjpeg-generic"), &json!(false)));
-        assert_eq!(other["objects"]["track"], json!(["dog", "cat", "bird"]));
+        assert_eq!(other["objects"]["track"], json!(["dog", "cat", "bird", "cow", "horse", "sheep"]));
+        // Live video: from the camera itself, or made here when the camera sends only pictures.
+        let live = &f["go2rtc"]["streams"];
+        assert_eq!(live["back_door"][0], "rtsp://admin:p%40ss%7B1@192.168.1.20:554/Streaming/Channels/102");
+        assert_eq!(live["back_door--large"], json!(["rtsp://admin:p%40ss%7B1@192.168.1.20:554/Streaming/Channels/101"]));
+        assert_eq!(live["camera_2"][0], "ffmpeg:http://192.168.1.30/video#input=pictures#video=h264");
         assert_eq!((detect_size([3840, 2160]), detect_size([640, 480]), detect_size([1080, 1920])), ([1280, 720], [640, 480], [720, 1280]));
+    }
+
+    #[test]
+    fn single_pictures_are_recorded_as_video() {
+        let mut s = example();
+        s.cameras[1].record = true;
+        let text = frigate(&s, &root().join("configs/frigate/config.yml")).unwrap();
+        assert!(!text.starts_with('{'), "Frigate would take it for JSON");
+        let f: Value = serde_yaml::from_str(&text).unwrap();
+        assert!(f["cameras"]["camera_2"]["ffmpeg"]["output_args"]["record"].as_str().unwrap().contains("libx264"));
+        assert!(f["cameras"]["back_door"]["ffmpeg"]["output_args"].is_null());
+    }
+
+    #[test]
+    fn a_change_of_areas_needs_no_new_start() {
+        let base = root().join("configs/frigate/config.yml");
+        let made = |change: &dyn Fn(&mut Settings)| {
+            let mut s = example();
+            change(&mut s);
+            frigate(&s, &base).unwrap()
+        };
+        let before = made(&|_| {});
+        let moved = only_areas(&before, &made(&|s| s.cameras[0].areas[0].points[0] = [0.1, 0.1])).unwrap();
+        assert_eq!((moved.len(), moved[0].0.as_str()), (1, "back_door"));
+        assert_eq!(only_areas(&before, &made(&|s| s.cameras[0].areas.clear())).unwrap(), [("back_door".to_string(), json!({}))]);
+        assert!(only_areas(&before, &made(&|s| s.cameras[0].record = false)).is_none());
+        assert!(only_areas(&before, &made(&|s| drop(s.cameras.pop()))).is_none());
+    }
+
+    #[test]
+    fn what_else_counts_in_an_area_is_reported() {
+        let mut s = example();
+        s.cameras[0].areas[0].also = [Also::Animal].into();
+        s.cameras[0].things = ["bottle".into()].into();
+        assert!(s.problems().is_empty());
+        let rules = Semantics::load(rendered(&s).path()).unwrap();
+        let night = "2026-12-22T23:30:00+05:30".parse::<event_store::semantics::Moment>().unwrap().timestamp() as f64;
+        let seen = |label: &str, seconds: f64| rules.classify(label, &["staff_only".into()], seconds, night);
+        assert!(seen("dog", 9.0).reached && !seen("dog", 7.0).reached);
+        assert_eq!((seen("dog", 9.0).event_type, seen("bottle", 9.0).event_type), (EventType::ObjectEntered, EventType::Unclassified));
+        // Every word on the page is in the glossary.
+        assert!(crate::model::THINGS.iter().all(|t| rules.glossary.resolve(t).is_some_and(|c| rules.glossary.is_a(c, "Thing"))));
+        s.cameras[0].things.insert("unicorn".into());
+        assert_eq!(s.problems()[0].field, "cameras.0.things");
     }
 
     #[test]

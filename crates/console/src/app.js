@@ -12,7 +12,7 @@ function h(tag,props,...kids){
   e.append(...kids.flat(9).filter(x=>x!=null&&x!==false&&x!==''));return e;
 }
 const svg=(tag,props,...kids)=>{h.svg=true;try{return h(tag,props,...kids)}finally{h.svg=false}};
-const shapes={home:'M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6',live:'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3',bell:'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',chart:'M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-3',ask:'M4 5h16v11H9l-5 4zM9 10h6',place:'M4 21V8l8-5 8 5v13zM9 21v-6h6v6',area:'M4 6 14 4l6 7-3 9-11-2zM4 6l2 12',phone:'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',house:'M3 11 12 4l9 7M6 9v11h12V9M9 14a3 3 0 0 1 6 0M12 14v3',users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6',gear:'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',out:'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',video:'M4 5h16v14H4zM10 9l5 3-5 3z',menu:'M4 7h16M4 12h16M4 17h16',check:'M5 12l5 5 9-10',plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6 6 18',moon:'M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z',key:'M14 10a4 4 0 1 0-3.5 4L13 14h2v-2h2v-2h3V7h-3z'};
+const shapes={home:'M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6',live:'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3',bell:'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',chart:'M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-3',ask:'M4 5h16v11H9l-5 4zM9 10h6',place:'M4 21V8l8-5 8 5v13zM9 21v-6h6v6',area:'M4 6 14 4l6 7-3 9-11-2zM4 6l2 12',phone:'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',house:'M3 11 12 4l9 7M6 9v11h12V9M9 14a3 3 0 0 1 6 0M12 14v3',users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6',gear:'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',out:'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',video:'M4 5h16v14H4zM10 9l5 3-5 3z',menu:'M4 7h16M4 12h16M4 17h16',check:'M5 12l5 5 9-10',plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6 6 18',moon:'M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',undo:'M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-3',save:'M12 4v11M7 11l5 5 5-5M5 20h14',key:'M14 10a4 4 0 1 0-3.5 4L13 14h2v-2h2v-2h3V7h-3z'};
 const icon=n=>svg('svg',{class:'i',viewBox:'0 0 24 24','aria-hidden':'true'},svg('path',{d:shapes[n]}));
 
 async function api(path,body,method){
@@ -62,7 +62,7 @@ function route(){
 function menu(){
   const a=(href,ic,text,n)=>{const on=current===href||(href==='setup/cameras'&&current==='setup/camera');return h('a',{href:'#/'+href,'aria-current':on&&'page'},icon(ic),text,n?h('span',{class:'n'},n):null)};
   $('nav').replaceChildren(a('','home','Overview'),a('live','live','Live'),a('alerts','bell','Alerts',alerts.waiting),a('reports','chart','Reports'),a('ask','ask','Ask'),
-    h('a',{href:'https://'+location.hostname+':8444/',target:'_blank',rel:'noopener'},icon('video'),'Recordings'),
+    a('video','video','Recordings'),
     ...isAdmin()?[h('h2',{},'Settings'),a('setup/place','place','This place'),a('setup/cameras','live','Cameras'),a('setup/areas','area','Areas'),a('setup/phone','phone','Phone alerts'),a('setup/home','house','Home Assistant'),a('setup/users','users','Users'),a('setup/system','gear','System')]:[]);
   $('site').textContent=site.site||'';$('topname').textContent=site.site||'Arivien';
   $('me').replaceChildren(h('a',{href:'#/account'},icon('key'),h('span',{},site.person,h('small',{},({admin:'administrator',guard:'answers alerts',viewer:'looks only'}[site.role]||'')))),
@@ -77,36 +77,103 @@ if(localStorage.look)look(localStorage.look);
 // ---- live pictures ----
 const words={live:'Live',starting:'Starting',failing:'No picture',off:'Switched off'};
 const statePill=s=>pill(words[s]||'Starting',{live:'ok',failing:'bad',starting:'warn'}[s]);
-/** Areas drawn over a picture that keeps its shape inside its box */
-function overlay(img,areas){
-  const o=svg('svg',{class:'over',viewBox:'0 0 1000 1000',preserveAspectRatio:'none'});
+/** Areas drawn over a picture of w x h that keeps its shape inside its box */
+function overlay(areas){
+  const o=svg('svg',{class:'over',preserveAspectRatio:'none'});let shape=null;
   const place=()=>{
-    const W=img.clientWidth,H=img.clientHeight,w=img.naturalWidth,hh=img.naturalHeight;if(!w||!W)return;
-    const k=Math.min(W/w,H/hh),x=w*k,y=hh*k;o.setAttribute('viewBox',`0 0 ${x} ${y}`);
+    const W=o.parentNode?.clientWidth,H=o.parentNode?.clientHeight;if(!shape||!W)return;
+    const k=Math.min(W/shape[0],H/shape[1]),x=shape[0]*k,y=shape[1]*k;o.setAttribute('viewBox',`0 0 ${x} ${y}`);
     Object.assign(o.style,{width:x+'px',height:y+'px',left:(W-x)/2+'px',top:(H-y)/2+'px'});
-    o.replaceChildren(...areas.flatMap(a=>[svg('polygon',{class:a.kind,points:a.points.map(p=>p[0]*x+','+p[1]*y).join(' ')}),svg('text',{x:Math.min(...a.points.map(p=>p[0]))*x+8,y:Math.min(...a.points.map(p=>p[1]))*y+22},a.name)]));
+    o.replaceChildren(...areas.map(a=>svg('polygon',{class:a.kind+(resting(a.id)?' rests':''),points:a.points.map(p=>p[0]*x+','+p[1]*y).join(' ')})),...labels(areas,x,y,38));
   };
-  new ResizeObserver(place).observe(img);img.addEventListener('load',place,{once:true});return o;
+  const watch=new ResizeObserver(place);requestAnimationFrame(()=>o.parentNode&&watch.observe(o.parentNode));
+  o.shape=(w,h)=>{shape=[w,h];place()};return o;
 }
-// The next picture is asked for when the last one is here.
-function camera(c,{areas=false,open=true}={}){
-  const img=h('img',{alt:'Live picture of '+c.name}),why=h('div',{class:'why',hidden:true}),pic=h('div',{class:'pic'},img);
-  const f=h(open?'button':'div',{class:'cam',type:open&&'button','aria-label':open&&'Show '+c.name+' large',onclick:open&&(()=>dialog([camera(c,{areas:true,open:false}),h('div',{class:'end'},btn('Close',()=>$('dialog').close()))],true))},pic,h('span',{class:'name'},c.name),why);
-  if(areas)pic.append(overlay(img,c.areas));
-  let good=0,seen=false;
-  const state=()=>{const s=status.cameras?.[c.id],off=!c.enabled||Date.now()-good>8000;f.classList.toggle('off',off);why.hidden=!off||!seen&&c.enabled;why.textContent=!c.enabled?'Switched off':s==='starting'||s===undefined?'The camera is starting':'No picture. Is the camera on and connected?'};
-  const next=()=>{if(!f.isConnected&&seen)return;if(document.hidden)return setTimeout(next,500);img.src='/camera/live/'+encodeURIComponent(c.id)+'?t='+Date.now()};
-  img.onload=()=>{good=Date.now();seen=true;state();setTimeout(next,150)};
-  img.onerror=()=>{seen=true;state();setTimeout(next,2500)};
-  if(c.enabled)setTimeout(next);else state();
+const resting=id=>(status.paused||[]).includes(id);
+/** Names of areas, each at the top of its area and never two on one place */
+function labels(areas,W,H,top=8){
+  const used=[];
+  return areas.filter(a=>a.points.length).sort((a,b)=>Math.min(...a.points.map(p=>p[1]))-Math.min(...b.points.map(p=>p[1]))).map(a=>{
+    const name=a.name+(resting(a.id)?' (open now)':''),w=name.length*8+16;
+    const x=Math.max(8,Math.min(Math.min(...a.points.map(p=>p[0]))*W+8,W-w));let y=Math.max(top+16,Math.min(...a.points.map(p=>p[1]))*H+22);
+    while(used.some(u=>Math.abs(u.y-y)<20&&x<u.x+u.w&&u.x<x+w))y+=21;
+    used.push({x,y,w});return svg('text',{x,y:Math.min(y,H-8)},name);
+  });
+}
+
+// Live video comes over one open connection from the recorder (go2rtc in Frigate). Where the
+// browser or the camera cannot do that, single pictures follow each other instead.
+const formats=['avc1.640029','avc1.64002A','avc1.640033','avc1.4D4029','avc1.42E01E','hvc1.1.6.L153.B0'];
+function film(name,on){
+  const Source=window.ManagedMediaSource||window.MediaSource;if(!Source)return null;
+  const v=h('video',{muted:true,autoplay:true,playsinline:true,disableremoteplayback:true}),source=new Source(),line=[];v.muted=true;
+  let socket,buffer,over=false,shown=false;
+  const end=why=>{if(over)return;over=true;clearTimeout(late);clearInterval(near);if(socket)socket.onclose=null;socket?.close();URL.revokeObjectURL(v.src);v.removeAttribute('src');v.load();if(why)on.end(shown)};
+  const late=setTimeout(()=>shown||end(true),9000);
+  const feed=()=>{if(!buffer||buffer.updating||over)return;try{
+    const b=buffer.buffered,to=b.length?b.end(b.length-1):0;
+    if(b.length&&to-b.start(0)>40)return buffer.remove(0,to-15);
+    if(line.length)buffer.appendBuffer(line.shift());
+  }catch{end(true)}};
+  // What is shown must be now: after a pause the player jumps to the newest picture.
+  const near=setInterval(()=>{const b=v.buffered;if(!b.length)return;const behind=b.end(b.length-1)-v.currentTime;if(behind>3)v.currentTime=b.end(b.length-1)-.3;else v.playbackRate=behind>1?1.1:1;if(v.paused)v.play().catch(()=>{})},1000);
+  source.addEventListener('sourceopen',()=>{
+    if(over)return;
+    socket=new WebSocket((location.protocol==='http:'?'ws://':'wss://')+location.host+'/camera/stream/'+encodeURIComponent(name));socket.binaryType='arraybuffer';
+    socket.onopen=()=>socket.send(JSON.stringify({type:'mse',value:formats.filter(f=>Source.isTypeSupported('video/mp4; codecs="'+f+'"')).join()}));
+    socket.onclose=()=>end(true);
+    socket.onmessage=e=>{
+      if(typeof e.data!=='string'){line.push(e.data);if(line.length>200)return end(true);return feed()}
+      const m=JSON.parse(e.data);if(m.type==='error')return end(true);
+      if(m.type==='mse'&&!buffer)try{buffer=source.addSourceBuffer(m.value);buffer.mode='segments';buffer.addEventListener('updateend',feed);feed()}catch{end(true)}
+    };
+  },{once:true});
+  v.onloadeddata=()=>{shown=true;on.shape(v.videoWidth,v.videoHeight);on.good()};v.ontimeupdate=()=>on.good();v.onerror=()=>end(true);
+  if(window.ManagedMediaSource)v.disableRemotePlayback=true;
+  v.src=URL.createObjectURL(source);v.play().catch(()=>{});
+  return {el:v,stop:()=>end(false)};
+}
+/** The live picture of camera c. on.shape(w,h), on.good() for each new picture, on.bad() */
+function view(c,{boxes=false,large=false,on}){
+  const el=h('div',{class:'media'});let now=null,gone=false,seen=false,ways=[],tries=0,visible=true,timer=0;
+  const begin=()=>{ways=boxes||tries>2?[]:[...large&&c.large?[c.id+'--large']:[],c.id];go()};
+  const stop=()=>{clearTimeout(timer);now?.stop();now=null};
+  function go(){
+    stop();if(gone||!visible||document.hidden)return;
+    const way=ways.shift();
+    if(way){const f=film(way,{...on,good:()=>{if(f.el.className){f.el.className='';el.replaceChildren(f.el)}on.good()},end:played=>{now=null;if(!played)f.el.remove();if(played){tries=0;timer=setTimeout(begin,1000)}else{if(!ways.length)tries++;go()}}});if(f){now=f;f.el.className='soon';el.append(f.el);return}return go()}
+    // Pictures for now. Perhaps the camera was only starting, so video is tried again later.
+    let on_=true;const again=boxes?0:setTimeout(()=>{tries=0;begin()},90000);now={stop:()=>{on_=false;clearTimeout(again)}};
+    const next=async()=>{
+      if(!on_)return;
+      const img=h('img',{alt:'Live picture of '+c.name,src:'/camera/live/'+encodeURIComponent(c.id)+'?t='+Date.now()});
+      try{await img.decode();if(!on_)return;el.replaceChildren(img);on.shape(img.naturalWidth,img.naturalHeight);on.good();timer=setTimeout(next,150)}
+      catch{if(!on_)return;on.bad?.();timer=setTimeout(next,2500)}
+    };
+    next();
+  }
+  const eye=new IntersectionObserver(e=>{const is=e.at(-1).isIntersecting;if(is===visible&&now)return;visible=is;is?begin():stop()});
+  const hide=()=>document.hidden?stop():begin();document.addEventListener('visibilitychange',hide);
+  const finish=()=>{gone=true;stop();eye.disconnect();document.removeEventListener('visibilitychange',hide);clearInterval(alive)};
+  const alive=setInterval(()=>{if(el.isConnected)seen=true;else if(seen)finish()},1000);
+  eye.observe(el);begin();return {el,stop:finish};
+}
+function camera(c,{areas=false,boxes=false,open=true}={}){
+  const why=h('div',{class:'why',hidden:true}),pic=h('div',{class:'pic'}),drawn=areas&&overlay(c.areas);
+  const f=h(open?'button':'div',{class:'cam',type:open&&'button','aria-label':open&&'Show '+c.name+' large',onclick:open&&(()=>dialog([camera(c,{areas:true,boxes,open:false}),h('div',{class:'end'},btn('Close',()=>$('dialog').close()))],true))},pic,h('span',{class:'name'},c.name),why);
+  let good=0,since=Date.now(),seen=false;
+  const state=()=>{const s=status.cameras?.[c.id],off=!c.enabled||Date.now()-Math.max(good,since)>8000;f.classList.toggle('off',off||!good);why.hidden=!off&&!(s==='starting'&&!good);why.textContent=!c.enabled?'Switched off':s==='starting'||s===undefined?'The camera is starting':'No picture. Is the camera on and connected?'};
+  if(c.enabled)pic.append(view(c,{boxes,large:!open,on:{shape:(w,x)=>drawn&&drawn.shape(w,x),good:()=>{const first=!good;good=Date.now();if(first)state()},bad:()=>{since=0;state()}}}).el);
+  if(drawn)pic.append(drawn);
+  state();const t=setInterval(()=>{if(f.isConnected)seen=true;else if(seen)return clearInterval(t);if(!document.hidden)state()},2000);
   return f;
 }
 const noCameras=()=>h('div',{class:'panel empty'},h('b',{},'No camera yet'),isAdmin()?'Add your first camera. It takes about two minutes.':'An administrator can add cameras.',isAdmin()&&h('div',{},link('Add a camera','#/setup/camera/new','go','plus')));
 pages.live=box=>{
-  let areas=localStorage.areas==='1',size=localStorage.size||'420';
-  const grid=h('div',{class:'cams'}),draw=()=>{grid.style.setProperty('--w',size+'px');grid.replaceChildren(...site.cameras.map(c=>camera(c,{areas})))};
+  let areas=localStorage.areas!=='0',boxes=false,size=localStorage.size||'420';
+  const grid=h('div',{class:'cams'}),draw=()=>{grid.style.setProperty('--w',size+'px');grid.replaceChildren(...site.cameras.map(c=>camera(c,{areas,boxes})))};
   const sizes=h('div',{class:'seg',role:'group','aria-label':'Size'},[['320','Small'],['420','Medium'],['760','Large']].map(([v,t])=>h('button',{type:'button','aria-pressed':String(v===size),onclick:e=>{size=localStorage.size=v;sizes.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===e.target));draw()}},t)));
-  box.append(head('Live',many(site.cameras.length,'camera'),h('label',{class:'check'},h('input',{type:'checkbox',checked:areas,onchange:e=>{areas=e.target.checked;localStorage.areas=areas?'1':'';draw()}}),'Show areas'),sizes),site.cameras.length?grid:noCameras());
+  box.append(head('Live',many(site.cameras.length,'camera'),h('label',{class:'check'},h('input',{type:'checkbox',checked:areas,onchange:e=>{areas=e.target.checked;localStorage.areas=areas?'1':'0';draw()}}),'Areas'),h('label',{class:'check',title:'Shows frames around people and things. The picture then moves a little less smoothly.'},h('input',{type:'checkbox',onchange:e=>{boxes=e.target.checked;draw()}}),'What the cameras recognise'),sizes),site.cameras.length?grid:noCameras());
   if(site.cameras.length)draw();
 };
 
@@ -211,11 +278,11 @@ pages['']=async box=>{
   const sum=f=>(day?.rows||[]).filter(f).reduce((n,r)=>n+r.count,0);
   const live=site.cameras.filter(c=>status.cameras?.[c.id]==='live').length,all=site.cameras.filter(c=>c.enabled).length;
   const tile=(n,text,href,cls)=>h('a',{class:'tile '+(cls||''),href},h('b',{class:'num'},n),h('span',{},text));
-  const phone={ok:'On',off:'Off',failing:'Fails'}[status.phone?.state]||'Off';
-  const grid=h('div',{class:'cams'},site.cameras.slice(0,6).map(c=>camera(c)));
+  const phone={ok:'On',off:'Off',failing:'Fails',unfinished:'Not finished'}[status.phone?.state]||'Off';
+  const grid=h('div',{class:'cams'},site.cameras.slice(0,6).map(c=>camera(c,{areas:localStorage.areas!=='0'})));
   const latest=[...w.alerts,...i.alerts].sort((a,b)=>b.alert.created_at-a.alert.created_at).slice(0,6);
   box.append(head(site.site||'Overview',w.waiting?many(w.waiting,'alert needs','alerts need')+' an answer.':'Everything is quiet.'),checklist(),heldNote(w)||'',
-    status.phone?.state==='failing'?h('p',{class:'note bad'},'Phone messages do not arrive: '+status.phone.error+'.'):'',
+    status.phone?.state==='failing'?h('p',{class:'note bad'},'Phone messages do not arrive. '+status.phone.error):'',
     h('div',{class:'tiles'},tile(w.waiting,'Need your answer','#/alerts',w.waiting&&'hot'),tile(live+' of '+all,'Cameras live','#/live',live<all&&'bad'),tile(sum(r=>r.event_type==='person_entered'),'People came in today','#/reports'),tile(day?.alerts?.all??0,'Alerts today','#/reports'),tile(phone,'Phone alerts',isAdmin()?'#/setup/phone':'#/')),
     h('div',{class:'cols'},h('div',{},site.cameras.length?grid:noCameras()),h('div',{class:'panel'},h('h2',{},'Latest alerts'),h('div',{class:'list'},latest.map(x=>item(x,'#/alerts/'+(x.alert.requires_human_approval?'waiting':'information')+'/'+encodeURIComponent(x.alert.alert_id)))),!latest.length&&h('p',{class:'soft'},'No alert yet. When a camera sees something in an area, it appears here.'))));
   let before=w.waiting;const timer=setInterval(()=>{if(alerts.waiting!==before&&!$('dialog').open){before=alerts.waiting;route()}},2000);leave=()=>clearInterval(timer);
@@ -226,7 +293,7 @@ function checklist(){
     [site.managed&&!!site.industry,'Say what kind of place this is','Name, opening hours and the ready setup for your industry','#/setup/place'],
     [site.cameras.length>0,'Add a camera','Test it and see its picture before you save','#/setup/camera/new'],
     [areas,'Draw the areas','Where nobody may be, and where you want to know who comes in',site.cameras[0]?'#/setup/areas/'+site.cameras[0].id:'#/setup/areas'],
-    [site.phone!=='off','Connect a phone','Alerts reach you when nobody looks at this screen','#/setup/phone'],
+    [site.phone!=='off'&&status.phone?.state!=='unfinished','Connect a phone','Alerts reach you when nobody looks at this screen','#/setup/phone'],
     [!site.first_password,'Choose your own password','You still use the one from the installation','#/account']];
   const open=steps.filter(s=>!s[0]).length;if(!open)return '';
   const next=steps.findIndex(s=>!s[0]);
@@ -234,7 +301,7 @@ function checklist(){
 }
 
 // ---- reports ----
-const kinds={unauthorized_presence:'Person in a closed area',potential_concealment:'Long stay at valuable goods',loitering:'Person stays for a long time',vehicle_dwell:'Vehicle waits',person_entered:'Person came in',vehicle_entered:'Vehicle came in'};
+const kinds={unauthorized_presence:'Person in a closed area',potential_concealment:'Long stay at valuable goods',loitering:'Person stays for a long time',vehicle_dwell:'Vehicle waits',person_entered:'Person came in',vehicle_entered:'Vehicle came in',object_entered:'Animal or object seen'};
 function bars(values,label,unit,W){
   const H=210,left=34,foot=22,top=10,max=Math.max(...values),nice=[1,2,4,5,10,20,40,50,100,200,400,500,1000,2000,5000,10000,20000,50000,100000].find(n=>n>=max)||max,w=(W-left)/values.length,y=v=>top+(H-foot-top)*(1-v/nice);
   const tip=h('div',{class:'tipbox',hidden:true}),box=h('div',{class:'chart'});
@@ -278,12 +345,12 @@ pages.ask=box=>{
     text=text.trim();if(!text)return;const c=h('div',{class:'panel'},h('h2',{},text),h('p',{class:'soft'},'Searching'));out.prepend(c);go.disabled=true;
     try{
       const d=await api('/api/ask',{question:text});c.lastChild.remove();
-      if(d.abstained)c.append(h('p',{},d.answer));else{const first=d.answer.split('\n').find(l=>/^\d+ events?.*:$/.test(l));c.append(first?h('p',{},first.slice(0,-1)):'',h('ul',{class:'sources'},d.citations.map(s=>h('li',{},s.snippet,h('small',{class:'soft small'},h('br'),sourceKinds[s.kind]+': '+s.ref_id)))))}
+      if(d.abstained)c.append(h('p',{},d.answer));else{const lines=d.answer.split('\n'),first=lines.find(l=>/^\d+ .*:$/.test(l)),note=lines.filter(l=>l!==first&&!l.startsWith('- ')&&!/\]$/.test(l)).join(' ');c.append(first?h('p',{},first.slice(0,-1)):'',h('ul',{class:'sources'},d.citations.map(s=>h('li',{},s.snippet,h('small',{class:'soft small'},h('br'),sourceKinds[s.kind]+': '+s.ref_id)))),note?h('p',{class:'hint'},note):'')}
       q.value='';
     }catch(e){c.lastChild.textContent=e.message}
     go.disabled=false;
   };
-  box.append(head('Ask','Questions about events and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many trucks waited today?','Any intruder this week?','What should I do when an alert comes?'].map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
+  box.append(head('Ask','Questions about events and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many vehicles waited today?','Which alerts were a false alarm?','Any intruder this week?','What was ignored today?','What should I do when an alert comes?'].map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
 };
 
 pages.account=box=>{
