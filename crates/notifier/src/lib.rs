@@ -95,8 +95,9 @@ impl Phone {
         for u in v["result"].as_array().into_iter().flatten().rev() {
             let Some(chat) = ["message", "channel_post", "my_chat_member"].iter().map(|k| &u[k]["chat"]).find(|c| c["id"].is_i64()) else { continue };
             let name = ["title", "first_name", "last_name"].iter().filter_map(|k| chat[k].as_str()).collect::<Vec<_>>().join(" ");
-            if out.len() < 10 && !out.iter().any(|c| c["id"] == chat["id"].to_string()) {
-                out.push(json!({"id": chat["id"].to_string(), "name": name}));
+            let id = json!(chat["id"].to_string());
+            if out.len() < 10 && !out.iter().any(|c| c["id"] == id) {
+                out.push(json!({"id": id, "name": name}));
             }
         }
         if out.is_empty() {

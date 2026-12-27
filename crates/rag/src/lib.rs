@@ -230,13 +230,12 @@ impl Engine<'_> {
         }
         // Many camera programs, Frigate's own model too, call a truck a car.
         let mut wider = false;
-        if found.evidence.is_empty() && q.route == Route::Structured && !q.labels.is_empty() && !q.labels.contains("Vehicle") {
-            if q.labels.iter().all(|l| self.semantics.glossary.is_a(l, "Vehicle")) {
-                let more = Question { labels: ["Vehicle".to_string()].into(), ..q.clone() };
-                let vehicles = self.search(&more, &query.filters, limit).map_err(|e| e.to_string())?;
-                if !vehicles.evidence.is_empty() {
-                    (found, wider) = (vehicles, true);
-                }
+        let one_kind = !q.labels.is_empty() && !q.labels.contains("Vehicle") && q.labels.iter().all(|l| self.semantics.glossary.is_a(l, "Vehicle"));
+        if found.evidence.is_empty() && q.route == Route::Structured && one_kind {
+            let more = Question { labels: ["Vehicle".to_string()].into(), ..q.clone() };
+            let vehicles = self.search(&more, &query.filters, limit).map_err(|e| e.to_string())?;
+            if !vehicles.evidence.is_empty() {
+                (found, wider) = (vehicles, true);
             }
         }
         if found.evidence.is_empty() {
