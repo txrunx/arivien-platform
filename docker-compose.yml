@@ -216,6 +216,7 @@ services:
       <<: *rust-env
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_settings
       FRIGATE_URL: ${FRIGATE_URL:-http://frigate:5000}
+      PUSH_ALSO: ${PUSH_ALSO:-}   # only for scripts/settings-test.sh
     volumes:
       - ./semantics:/base/semantics:ro
       - ./policies:/policies:ro
@@ -285,6 +286,8 @@ services:
       PHONE_DETAILS: ${PHONE_DETAILS:-off}
       PHONE_SUMMARY: ${PHONE_SUMMARY:-off}
       ARIVIEN_URL: ${ARIVIEN_URL:-}
+      PUSH_CONTACT: ${PUSH_CONTACT:-mailto:admin@example.com}
+      PUSH_ALSO: ${PUSH_ALSO:-}   # a pretend push service, only for scripts/settings-test.sh
     secrets: [mqtt_notifier, phone]
 
   # ---- agent ----------------------------------------------------------------

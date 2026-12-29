@@ -1,6 +1,8 @@
 //! What goes to the phone. The way there leads over the internet, so every alert goes
 //! through the cloud gate first. Camera and zone names are added only on request.
 
+pub mod push;
+
 use event_store::{cloud_gate, title, TOPIC_REMINDER};
 use serde::Deserialize;
 use serde_json::{json, Value};

@@ -71,6 +71,8 @@ pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, near: &Nei
         ("GET", "/app.css") => Reply::File("text/css; charset=utf-8", include_str!("app.css")),
         ("GET", "/app.js") => Reply::File(script, include_str!("app.js")),
         ("GET", "/film.js") => Reply::File(script, include_str!("film.js")),
+        ("GET", "/phone.js") => Reply::File(script, include_str!("phone.js")),
+        ("GET", "/sw.js") => Reply::File(script, include_str!("sw.js")),
         ("GET", "/setup.js") => Reply::File(script, include_str!("setup.js")),
         ("GET", "/api/waiting") => done(list(store, AlertList::Waiting, r.person, phone)),
         ("GET", "/api/decided") => done(list(store, AlertList::Decided, r.person, phone)),

@@ -62,12 +62,12 @@ function route(){
 function menu(){
   const a=(href,ic,text,n)=>{const on=current===href||(href==='setup/cameras'&&current==='setup/camera');return h('a',{href:'#/'+href,'aria-current':on&&'page'},icon(ic),text,n?h('span',{class:'n'},n):null)};
   $('nav').replaceChildren(a('','home','Overview'),a('live','live','Live'),a('alerts','bell','Alerts',alerts.waiting),a('reports','chart','Reports'),a('ask','ask','Ask'),
-    a('video','video','Recordings'),
+    a('video','video','Recordings'),a('app','phone','App'),
     ...isAdmin()?[h('h2',{},'Settings'),a('setup/place','place','This place'),a('setup/cameras','live','Cameras'),a('setup/areas','area','Areas'),a('setup/phone','phone','Phone alerts'),a('setup/home','house','Home Assistant'),a('setup/users','users','Users'),a('setup/system','gear','System')]:[]);
   $('site').textContent=site.site||'';$('topname').textContent=site.site||'Arivien';
   $('me').replaceChildren(h('a',{href:'#/account'},icon('key'),h('span',{},site.person,h('small',{},({admin:'administrator',guard:'answers alerts',viewer:'looks only'}[site.role]||'')))),
     btnPlain('moon','Light or dark',()=>{const dark=matchMedia('(prefers-color-scheme:dark)').matches,now=localStorage.look||(dark?'dark':'light');look(now==='dark'?'light':'dark')}),
-    btnPlain('out','Sign out',async()=>{await api('/login/out',{});location.href='/login'}));
+    btnPlain('out','Sign out',async()=>{try{await messagesOff()}catch(e){if(e.net)return toast(e.message)}await api('/login/out',{});location.href='/login'}));
   document.title=(alerts.waiting?'('+alerts.waiting+') ':'')+(site.site?site.site+' - ':'')+'Arivien';
 }
 const btnPlain=(ic,text,onclick)=>h('button',{type:'button',onclick},icon(ic),text);
@@ -370,7 +370,7 @@ pages.account=box=>{
   const say=h('p',{class:'err'}),go=h('button',{class:'btn go'},'Change password');
   box.append(head('Your account',site.person),site.first_password?h('p',{class:'note'},'You still use the password from the installation. Please choose your own.'):'',h('form',{class:'panel',onsubmit:async e=>{
     e.preventDefault();say.textContent='';if($('new').value!==$('again').value)return say.textContent='The two new passwords are not the same.';
-    go.disabled=true;try{await api('/settings/api/password',{old:$('old').value,new:$('new').value});await refresh();toast('Your password is changed. Other devices must sign in again.');location.hash='#/'}catch(x){say.textContent=x.message}go.disabled=false;
+    const phoneWasOn=!!localStorage.device;go.disabled=true;try{await api('/settings/api/password',{old:$('old').value,new:$('new').value});delete localStorage.device;if(phoneWasOn)try{await messagesOn((await api('/settings/api/app')).key)}catch(x){toast(x.message)}await refresh();toast('Your password is changed. Other devices must sign in again, and switch the messages of the app on again.');location.hash='#/'}catch(x){say.textContent=x.message}go.disabled=false;
   }},f('old','Password now','current-password'),f('new','New password, at least 10 letters','new-password'),f('again','New password again','new-password'),h('div',{class:'f'},say),go));
   box.lastChild.style.maxWidth='460px';
 };
@@ -387,7 +387,7 @@ async function start(){
   $('menu').onclick=()=>$('menu').setAttribute('aria-expanded',$('side').classList.toggle('open'));
   $('main').onclick=()=>$('side').classList.remove('open');
   window.onhashchange=route;
-  try{await refresh();await pulse();route()}
+  try{await refresh();await pulse();route();messagesAgain().catch(()=>{})}
   catch(e){$('main').dataset.net=1;$('main').replaceChildren(h('div',{class:'panel empty'},h('b',{},'No connection to Arivien'),e.message))}
   setInterval(pulse,5000);
 }

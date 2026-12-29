@@ -142,6 +142,7 @@ fn main() {
         phone: place("PHONE_OUT", "/phone"),
         home: place("HOME_OUT", "/home-assistant"),
         certificate: place("CERTIFICATE_FILE", "/run/secrets/tls_ca"),
+        push_also: env("PUSH_ALSO", ""),
     };
     if first == "--add-user" {
         return add_user(&places);
@@ -187,6 +188,9 @@ fn main() {
         loop {
             if let Some(m) = bus.next(Duration::from_millis(300)) {
                 let v: Value = serde_json::from_slice(&m.payload).unwrap_or_default();
+                if let Err(e) = heard.devices.forget(&v["gone"]) {
+                    telemetry::log(SERVICE, "error", "app not removed", json!({ "error": e }));
+                }
                 heard.heard()[if m.topic == TOPIC_PHONE { "phone" } else { "home" }] = v;
                 bus.done(&m);
             }
@@ -258,7 +262,7 @@ fn answer(app: &App, mut request: tiny_http::Request) {
     let (key, person, role) = (header("X-Arivien-Proxy"), header("X-Arivien-User"), header("X-Arivien-Role"));
     let (basic, accept, host, wanted) = (header("Authorization"), header("Accept"), header("X-Forwarded-Host"), header("X-Forwarded-Uri"));
     let started = now();
-    let Reply { status, kind, body, headers } = app.handle(&Request {
+    let Reply { status, kind, body, headers, picture } = app.handle(&Request {
         method: &method,
         path,
         body: &body,
@@ -279,13 +283,14 @@ fn answer(app: &App, mut request: tiny_http::Request) {
     if path == "/settings/api/save" {
         telemetry::add("arivien_settings_total", "result", if status == 200 { "saved" } else { "refused" }, 1.0);
     }
-    let mut response = Response::from_string(body).with_status_code(status);
+    let body = if picture.is_empty() { body.into_bytes() } else { picture.to_vec() };
+    let mut response = Response::from_data(body).with_status_code(status);
     let fixed = [
         ("Content-Type", kind),
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
     ];
     for (name, value) in fixed.into_iter().map(|(n, v)| (n, v.to_string())).chain(headers) {
         if let Ok(h) = Header::from_bytes(name, value) {

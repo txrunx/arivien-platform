@@ -78,6 +78,7 @@ fn places(dir: &Path) -> Places {
         certificate: dir.join("ca.crt"),
         phone: sub("phone"),
         home: sub("home"),
+        push_also: String::new(),
     }
 }
 
@@ -285,4 +286,156 @@ fn every_ready_setup_can_be_saved() {
         let (dir, root) = (tempfile::tempdir().unwrap(), Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         render::semantics(&s, &root.join("semantics"), &root.join("policies"), dir.path(), 1).unwrap();
     }
+}
+
+const P256: &str = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+
+fn phone(n: usize) -> Value {
+    json!({"endpoint": format!("https://fcm.googleapis.com/fcm/send/{n}"), "keys": {"p256dh": P256, "auth": "BTBZMqHH6r4Tts7J_aSIgg"}, "name": format!("Phone {n}")})
+}
+
+/// Somebody with this name and role asks. Everybody has an app, not only an administrator.
+fn as_person(a: &App, person: &str, role: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let body = body.to_string();
+    let r =
+        a.handle(&Request { method, path, body: &body, proxy_key: KEY, person, role, from_page: true, wanted_host: "192.168.1.5:8443", ..Request::default() });
+    (r.status, serde_json::from_str(&r.body).unwrap_or_default())
+}
+
+fn for_the_notifier(dir: &Path) -> event_store::app::App {
+    serde_json::from_str(&fs::read_to_string(dir.join("phone/app.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn everybody_switches_the_app_on_for_their_own_phone_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let on = |who: &str, role: &str, n: usize| as_person(&a, who, role, "POST", "/settings/api/app/on", &phone(n));
+    let mine = |who: &str| as_person(&a, who, "viewer", "GET", "/settings/api/app", &Value::Null).1;
+    let (status, one) = on("ravi", "viewer", 1);
+    assert_eq!((status, on("asha", "guard", 2).0), (200, 200));
+    assert_eq!((mine("ravi")["devices"].as_array().unwrap().len(), &mine("ravi")["devices"][0]["name"]), (1, &json!("Phone 1")));
+    let shown = mine("ravi").to_string();
+    for secret in ["fcm.googleapis", P256, "BTBZ", "Phone 2", &for_the_notifier(dir.path()).key] {
+        assert!(!shown.contains(secret), "{secret} in {shown}");
+    }
+    // Nobody removes the phone of somebody else.
+    as_person(&a, "asha", "guard", "POST", "/settings/api/app/off", &json!({"device": one["id"]}));
+    assert_eq!(for_the_notifier(dir.path()).devices.len(), 2);
+    as_person(&a, "ravi", "viewer", "POST", "/settings/api/app/off", &json!({"device": one["id"]}));
+    assert_eq!(for_the_notifier(dir.path()).devices.iter().map(|d| d.person.as_str()).collect::<Vec<_>>(), ["asha"]);
+    // Without the header of our page, and without a login
+    let body = phone(3).to_string();
+    let other_site =
+        Request { method: "POST", path: "/settings/api/app/on", body: &body, proxy_key: KEY, person: "ravi", role: "viewer", ..Request::default() };
+    assert_eq!(a.handle(&other_site).status, 403);
+    assert_eq!(a.handle(&Request { person: "", role: "", from_page: true, ..other_site }).status, 401);
+}
+
+#[test]
+fn a_browser_keeps_its_place_and_the_list_has_an_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let on = |who: &str, v: &Value| as_person(&a, who, "guard", "POST", "/settings/api/app/on", v);
+    let id = on("ravi", &phone(1)).1["id"].clone();
+    assert_eq!(on("ravi", &phone(1)).1["id"], id);
+    let mut moved = phone(2);
+    moved["was"] = phone(1)["endpoint"].clone();
+    assert_eq!(on("ravi", &moved).1["id"], id, "the browser got a new address");
+    let mut stolen = phone(3);
+    (stolen["was"], stolen["device"]) = (phone(2)["endpoint"].clone(), id.clone());
+    assert_ne!(on("asha", &stolen).1["id"], id, "somebody else cannot move it");
+    assert_eq!(for_the_notifier(dir.path()).devices.len(), 2);
+    // The next person at the same browser gets it alone.
+    on("asha", &phone(2));
+    assert!(for_the_notifier(dir.path()).devices.iter().all(|d| d.person == "asha"));
+    for n in 10..30 {
+        assert_eq!(on("asha", &phone(n)).0, 200);
+    }
+    let left = for_the_notifier(dir.path()).devices;
+    assert!(left.len() == 10 && left.iter().any(|d| d.name == "Phone 29") && left.iter().all(|d| d.name != "Phone 2"), "{left:?}");
+}
+
+#[test]
+fn strange_addresses_and_keys_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let with = |k: &str, v: Value| {
+        let mut p = phone(1);
+        *p.pointer_mut(k).unwrap() = v;
+        as_person(&a, "ravi", "guard", "POST", "/settings/api/app/on", &p).0
+    };
+    for bad in ["http://fcm.googleapis.com/x", "https://opa:8181/v1/", "https://169.254.169.254/latest", "https://evil.example/", ""] {
+        assert_eq!(with("/endpoint", json!(bad)), 400, "{bad}");
+    }
+    assert_eq!((with("/keys/p256dh", json!("AAAA")), with("/keys/auth", json!("no base64 !")), with("/keys", Value::Null)), (400, 400, 400));
+    assert_eq!(as_person(&a, "ravi", "guard", "POST", "/settings/api/app/on", &Value::Null).0, 400);
+    assert!(for_the_notifier(dir.path()).devices.is_empty());
+    assert_eq!(with("/name", json!("x\n".repeat(500))), 200);
+    assert_eq!(for_the_notifier(dir.path()).devices[0].name, "x".repeat(40));
+}
+
+#[test]
+fn whoever_leaves_gets_no_alerts_any_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let left = || for_the_notifier(dir.path()).devices.iter().map(|d| d.person.clone()).collect::<Vec<_>>();
+    for (n, who) in ["ravi", "asha", "admin"].iter().enumerate() {
+        ask(&a, "POST", "/settings/api/users", "admin", &json!({"name": who, "password": "long-password-1", "role": "guard"}));
+        as_person(&a, who, "guard", "POST", "/settings/api/app/on", &phone(n));
+    }
+    ask(&a, "POST", "/settings/api/users", "admin", &json!({"do": "remove", "name": "ravi"}));
+    assert_eq!(left(), ["asha", "admin"]);
+    ask(&a, "POST", "/settings/api/users", "admin", &json!({"name": "asha", "role": "viewer"}));
+    assert_eq!(left(), ["asha", "admin"], "another role is not another phone");
+    ask(&a, "POST", "/settings/api/users", "admin", &json!({"name": "asha", "password": "another-password-2"}));
+    assert_eq!(left(), ["admin"]);
+    // The push service said that the app was removed.
+    let id = for_the_notifier(dir.path()).devices[0].id.clone();
+    a.devices.forget(&json!(["other"])).unwrap();
+    assert_eq!(left().len(), 1);
+    a.devices.forget(&json!([id])).unwrap();
+    assert!(left().is_empty());
+}
+
+#[test]
+fn the_app_is_the_same_after_a_restart_and_has_what_a_phone_asks_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    as_person(&a, "ravi", "viewer", "POST", "/settings/api/app/on", &phone(1));
+    let before = for_the_notifier(dir.path());
+    fs::remove_file(dir.path().join("phone/app.json")).unwrap();
+    let a = app(dir.path(), &Fake::default());
+    assert_eq!(for_the_notifier(dir.path()), before);
+    let v = as_person(&a, "ravi", "viewer", "GET", "/settings/api/app", &Value::Null).1;
+    assert_eq!((&v["key"], &v["link"]), (&json!(before.public), &json!("https://192.168.1.5:8443")));
+    assert!(v["qr"].as_str().unwrap().starts_with("<svg"));
+    // No login: a phone asks for these on its own.
+    let open = |path: &str| a.handle(&Request { method: "GET", path, proxy_key: KEY, ..Request::default() });
+    let manifest: Value = serde_json::from_str(&open("/login/app.webmanifest").body).unwrap();
+    for icon in manifest["icons"].as_array().unwrap() {
+        let r = open(icon["src"].as_str().unwrap());
+        assert!(r.status == 200 && r.kind == "image/png" && r.picture.starts_with(b"\x89PNG"), "{icon}");
+        let side = |at: usize| u32::from_be_bytes(r.picture[at..at + 4].try_into().unwrap());
+        assert_eq!(icon["sizes"], format!("{}x{}", side(16), side(20)));
+    }
+}
+
+#[test]
+fn a_test_goes_only_to_the_own_phones() {
+    let dir = tempfile::tempdir().unwrap();
+    let told = Arc::new(Mutex::new(vec![]));
+    let heard = told.clone();
+    let tell = Box::new(move |v: &Value| {
+        heard.lock().unwrap().push(v.clone());
+        true
+    });
+    let a = App::open(places(dir.path()), FIRST, KEY.into(), false, Box::new(Fake::default()), Box::new(|_| Ok(json!({"found": []}))), tell).unwrap();
+    let test = |who: &str| as_person(&a, who, "viewer", "POST", "/settings/api/app/test", &json!({"to": ["x"]})).0;
+    assert_eq!(test("ravi"), 400);
+    let id = as_person(&a, "ravi", "viewer", "POST", "/settings/api/app/on", &phone(1)).1["id"].clone();
+    as_person(&a, "asha", "viewer", "POST", "/settings/api/app/on", &phone(2));
+    assert_eq!(test("ravi"), 200);
+    let last = told.lock().unwrap().last().unwrap().clone();
+    assert_eq!((&last["what"], &last["to"]), (&json!("app"), &json!([id])));
 }

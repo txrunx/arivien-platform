@@ -32,8 +32,9 @@ restore() {
   $core stop -t 3 arivien-settings >/dev/null 2>&1 || true
   $core run --rm -T --no-deps --entrypoint sh arivien-settings -c 'find /settings -mindepth 1 -delete; tar -C /settings -xf -' < "$dir/before.tar" 2>/dev/null
   $core run --rm -T --no-deps --entrypoint sh arivien-settings -c '[ -e /settings/settings.json ] || rm -f /phone/phone.json /home-assistant/home.json' </dev/null 2>/dev/null
-  $core start arivien-settings >/dev/null 2>&1
-  docker compose --profile dev rm -sfv home-stub >/dev/null 2>&1
+  unset PUSH_ALSO
+  $core up -d --no-deps arivien-settings arivien-notifier >/dev/null 2>&1
+  docker compose --profile dev rm -sfv home-stub phone-stub >/dev/null 2>&1
   rm -rf "$dir"
 }
 trap restore EXIT
@@ -41,9 +42,11 @@ trap restore EXIT
 # A login of its own, so that this works on a site where admin has another password.
 out=$(in_settings /usr/local/bin/arivien-settings --add-user tester admin)
 admin="tester:$(printf %s "$out" | sed -n 's/.*password \([^ ]*\).*/\1/p')"
-$core restart -t 3 arivien-settings >/dev/null 2>&1
+# For this test a pretend push service counts too.
+export PUSH_ALSO=http://phone-stub:8080/
+$core up -d --no-deps arivien-settings arivien-notifier >/dev/null 2>&1
 wait_text "a login made at the computer works" 'as "$admin" GET /settings/api/public' '"person":"tester"'
-docker compose --profile dev up -d --wait --no-deps home-stub >/dev/null 2>&1
+docker compose --profile dev up -d --wait --no-deps home-stub phone-stub >/dev/null 2>&1
 
 # ---- the door ----
 expect "http:// goes on to https://" "$(curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$host:8443/live")" "308 $base/live"
@@ -64,6 +67,22 @@ forged=$(curl -sk --max-time 10 -u looker:looker-test-1 -H 'X-Arivien-Role: admi
 has "a forged header changes nothing" "$forged" "Only an administrator"
 as "$admin" '{"do":"remove","name":"looker"}' /settings/api/users >/dev/null
 has "a removed user is out" "$(as looker:looker-test-1 GET /settings/api/public)" "Sign in first"
+
+# ---- the app ----
+has "a phone can load the app without a login" "$(as - GET /login/app.webmanifest)" '"display": "standalone"'
+expect "and its picture" "$(curl -sk --max-time 10 "$base/login/icon-192.png" | head -c 4 | od -An -tx1 | tr -d ' ')" 89504e47
+phone() { # endpoint
+  printf '{"endpoint":"%s","name":"Test phone","keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}' "$1"
+}
+has "nobody without a login gets alerts" "$(as - "$(phone http://phone-stub:8080/push/1)" /settings/api/app/on)" "Sign in first"
+has "an address inside is not a push service" "$(as "$admin" "$(phone https://opa:8181/v1/data)" /settings/api/app/on)" "does not know"
+has "somebody switches the app on" "$(as "$admin" "$(phone http://phone-stub:8080/push/1)" /settings/api/app/on)" '"id":'
+case $(as "$admin" GET /settings/api/app) in *phone-stub*) echo "FAIL  the address of a phone is shown"; exit 1 ;; esac
+echo "PASS  the address of a phone is never shown again"
+pushed() { docker compose --profile dev logs --no-log-prefix phone-stub 2>/dev/null | tr -d '\0' | grep -aciE '^(content-encoding: aes128gcm|authorization: vapid t=)' || true; }
+sleep 2
+has "a test message goes out" "$(as "$admin" '{}' /settings/api/app/test)" '"ok":true'
+wait_text "encrypted and signed" pushed 2
 
 # ---- settings ----
 revision=$(as "$admin" GET /settings/api/state | value revision)
@@ -98,6 +117,9 @@ wait_text "what gave no alert can be asked for" 'as "$admin" "{\"question\":\"Wh
 wait_text "the area goes on in Home Assistant" 'cat "$dir/heard"' "/area/test_store ON"
 found=$(heard)
 has "Home Assistant finds the area by itself" "$found" "/area_test_store/config"
+wait_text "the app gets the alert" '[ "$(pushed)" -ge 4 ] && echo yes' yes
+case $(docker compose --profile dev logs --no-log-prefix phone-stub 2>/dev/null | tr -d '\0') in *"closed area"*) echo "FAIL  the push service can read the alert"; exit 1 ;; esac
+echo "PASS  the push service cannot read it"
 has "and gets the last alert" "$found" "Person in a closed area: Test store"
 kill $listener 2>/dev/null || true
 

@@ -11,7 +11,9 @@ name = "arivien-notifier"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 event-store.workspace = true
+ring.workspace = true
 serde.workspace = true
 rumqttc.workspace = true
 serde_json.workspace = true

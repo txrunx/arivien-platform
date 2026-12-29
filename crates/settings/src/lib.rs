@@ -2,6 +2,7 @@
 //! services use, and by Frigate itself, before anything is put in place.
 
 pub mod auth;
+pub mod devices;
 pub mod find;
 pub mod model;
 pub mod qr;
@@ -9,6 +10,7 @@ pub mod render;
 
 use auth::{random, save, Door, Person, Role};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use devices::Devices;
 use event_store::now;
 use event_store::semantics::Semantics;
 use model::{Camera, Problem, Settings, Way};
@@ -62,6 +64,8 @@ pub struct Places {
     pub home: PathBuf,
     /// What a browser must trust to open this site without a warning
     pub certificate: PathBuf,
+    /// Start of the address of a pretend push service. Empty, except in tests.
+    pub push_also: String,
 }
 
 struct Kept {
@@ -76,6 +80,7 @@ type Scan = dyn Fn(&str) -> Result<Value, String> + Send + Sync;
 
 pub struct App {
     pub door: Door,
+    pub devices: Devices,
     pub places: Places,
     pub recorder: Box<dyn Recorder>,
     pub scan: Box<Scan>,
@@ -113,10 +118,12 @@ pub struct Reply {
     pub kind: &'static str,
     pub body: String,
     pub headers: Vec<(&'static str, String)>,
+    /// A picture, in place of the text
+    pub picture: &'static [u8],
 }
 
 fn reply(status: u16, v: &Value) -> Reply {
-    Reply { status, kind: "application/json", body: v.to_string(), headers: vec![] }
+    Reply { status, kind: "application/json", body: v.to_string(), ..Reply::default() }
 }
 
 fn error(status: u16, text: &str) -> Reply {
@@ -222,7 +229,8 @@ impl App {
             }
             Err(e) => return Err(format!("settings.json: {e}")),
         };
-        let app = Self { door, places, recorder, scan, tell, heard: Mutex::new(json!({})), proxy_key, webcam, kept: Mutex::new(kept) };
+        let devices = Devices::open(&places.own, &places.phone, places.push_also.clone())?;
+        let app = Self { door, devices, places, recorder, scan, tell, heard: Mutex::new(json!({})), proxy_key, webcam, kept: Mutex::new(kept) };
         app.sync()?;
         Ok(app)
     }
@@ -408,9 +416,17 @@ impl App {
             return error(401, "Sign in first.");
         }
         match (r.method, r.path) {
-            ("GET", "/login") => Reply { status: 200, kind: "text/html; charset=utf-8", body: include_str!("login.html").into(), headers: vec![] },
-            ("GET", "/login/login.js") => Reply { status: 200, kind: "text/javascript; charset=utf-8", body: include_str!("login.js").into(), headers: vec![] },
-            ("GET", "/login/login.css") => Reply { status: 200, kind: "text/css; charset=utf-8", body: include_str!("login.css").into(), headers: vec![] },
+            ("GET", "/login") => Reply { status: 200, kind: "text/html; charset=utf-8", body: include_str!("login.html").into(), ..Reply::default() },
+            ("GET", "/login/login.js") => {
+                Reply { status: 200, kind: "text/javascript; charset=utf-8", body: include_str!("login.js").into(), ..Reply::default() }
+            }
+            ("GET", "/login/login.css") => Reply { status: 200, kind: "text/css; charset=utf-8", body: include_str!("login.css").into(), ..Reply::default() },
+            // What a phone needs to put the app on its first page. It asks without a login.
+            ("GET", "/login/app.webmanifest") => {
+                Reply { status: 200, kind: "application/manifest+json", body: include_str!("app.webmanifest").into(), ..Reply::default() }
+            }
+            ("GET", "/login/icon-192.png") => Reply { status: 200, kind: "image/png", picture: include_bytes!("icon-192.png"), ..Reply::default() },
+            ("GET", "/login/icon-512.png") => Reply { status: 200, kind: "image/png", picture: include_bytes!("icon-512.png"), ..Reply::default() },
             // So that a phone or a browser can trust this site. It is public, the key is not here.
             ("GET", "/login/certificate.crt") => match fs::read_to_string(&self.places.certificate) {
                 Ok(body) => Reply {
@@ -418,6 +434,7 @@ impl App {
                     kind: "application/x-x509-ca-cert",
                     body,
                     headers: vec![("Content-Disposition", "attachment; filename=\"arivien.crt\"".into())],
+                    ..Reply::default()
                 },
                 Err(_) => error(404, "This site has no certificate of its own."),
             },
@@ -479,6 +496,21 @@ impl App {
             ("GET", "/settings/api/public") => return reply(200, &self.public(r, role)),
             ("GET", "/settings/api/status") => return reply(200, &self.status(role)),
             ("POST", "/settings/api/password") => return self.own_password(r, &body),
+            ("GET", "/settings/api/app") => return self.my_app(r),
+            ("POST", "/settings/api/app/on") => {
+                return self.devices.add(r.person, &body).map_or_else(|e| error(400, &e), |id| reply(200, &json!({ "id": id })))
+            }
+            ("POST", "/settings/api/app/off") => {
+                let which = body["device"].as_str().unwrap_or_default();
+                return self.devices.remove(r.person, which).map_or_else(|e| error(500, &e), |()| reply(200, &json!({"ok": true})));
+            }
+            ("POST", "/settings/api/app/test") => {
+                let to = self.devices.ids(r.person);
+                if to.is_empty() {
+                    return error(400, "Switch the messages on first.");
+                }
+                return self.ask_for_test(&json!({"what": "app", "to": to, "at": now()}));
+            }
             ("GET", path) if path.starts_with("/settings/api/film/") => return self.film(path),
             ("GET", path) if path.starts_with("/settings/api/now/") => return self.now(path),
             _ if role != Role::Admin => return error(403, "Only an administrator can change settings."),
@@ -500,15 +532,32 @@ impl App {
                 if !["phone", "home", "chats"].contains(&what.as_str()) {
                     return error(400, "Test what?");
                 }
-                if (self.tell)(&json!({"what": what, "at": now()})) {
-                    reply(200, &json!({"ok": true}))
-                } else {
-                    error(502, "The message service inside Arivien does not answer.")
-                }
+                self.ask_for_test(&json!({"what": what, "at": now()}))
             }
             ("POST", "/settings/api/users") => self.change_user(&body),
             _ => error(404, "Not found."),
         }
+    }
+
+    fn ask_for_test(&self, v: &Value) -> Reply {
+        if (self.tell)(v) {
+            reply(200, &json!({"ok": true}))
+        } else {
+            error(502, "The message service inside Arivien does not answer.")
+        }
+    }
+
+    /// The phones of this person, and the way for one more.
+    fn my_app(&self, r: &Request) -> Reply {
+        let mut v = self.devices.of(r.person);
+        let link = self.kept().settings.link.clone();
+        let host = r.wanted_host.split(':').next().unwrap_or_default();
+        // This computer has a name that means another one on the phone.
+        let here = matches!(host, "" | "localhost") || host.starts_with("127.");
+        let link = if !link.is_empty() || here { link } else { format!("https://{host}:8443") };
+        v["qr"] = json!(Some(&link).filter(|l| !l.is_empty()).and_then(|l| qr::svg(l)));
+        v["link"] = json!(link);
+        reply(200, &v)
     }
 
     /// `/settings/api/film/CAMERA/FROM/TO`: when there is video, and what was seen then.
@@ -549,6 +598,10 @@ impl App {
         if let Err(e) = self.door.set_user(r.person, Some(text("new")), None) {
             return error(400, &e);
         }
+        // The page switches this browser on again at once. The others stay off.
+        if let Err(e) = self.devices.forget_person(r.person) {
+            return error(500, &e);
+        }
         // Everybody else with the old password is out. This browser stays in.
         match self.door.sign_in(r.from, r.person, text("new"), false) {
             Ok(Some((c, lasts))) => Reply { headers: vec![("Set-Cookie", cookie(&c, lasts))], ..reply(200, &json!({"ok": true})) },
@@ -560,6 +613,8 @@ impl App {
         let name = body["name"].as_str().unwrap_or_default().trim();
         let role: Option<Role> = serde_json::from_value(body["role"].clone()).ok();
         let done = if body["do"] == "remove" { self.door.remove_user(name) } else { self.door.set_user(name, body["password"].as_str(), role) };
+        let out = body["do"] == "remove" || body["password"].is_string();
+        let done = done.and_then(|()| if out { self.devices.forget_person(name) } else { Ok(()) });
         done.map_or_else(|e| error(400, &e), |()| reply(200, &json!({"users": self.users()})))
     }
 

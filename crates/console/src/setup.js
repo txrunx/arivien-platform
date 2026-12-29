@@ -273,6 +273,7 @@ pages['setup/phone']=async box=>{
     field('Address that opens when you tap the message',text(s.link,v=>s.link=v,{placeholder:location.origin}),'It works while the phone is in the same network as Arivien. From outside use a VPN; never open these ports to the internet.','link'),!s.link&&!['localhost','127.0.0.1'].includes(location.hostname)&&btn('Use '+location.origin,e=>{s.link=location.origin;draw()},'plain'))];
   const draw=()=>{
     body.replaceChildren();
+    if(p.way==='off')body.append(h('p',{class:'note info'},'The Arivien app does not need any of this. Everybody switches it on for their own phone: ',h('a',{href:'#/app'},'open "App"'),'.'),...share());
     if(p.way==='ntfy')body.append(h('section',{class:'panel'},was==='ntfy'?h('ol',{class:'steps'},
       h('li',{},h('h2',{},'Install the app "ntfy" on the phone'),h('p',{class:'soft'},'It is free, in Google Play and in the App Store.')),
       h('li',{},h('h2',{},'Connect the phone'),h('div',{class:'cols'},h('div',{},h('p',{},h('b',{},'Android: '),'scan this code with the camera of the phone.'),h('p',{},h('b',{},'iPhone: '),'in the app press + and type this channel:'),h('p',{class:'code'},p.topic),p.server!=='https://ntfy.sh'&&h('p',{},'Server: ',h('code',{},p.server))),qr())),
@@ -304,7 +305,7 @@ pages['setup/phone']=async box=>{
     bad.replaceChildren(t.state==='failing'?h('p',{class:'note bad'},t.error):'')};
   show();const timer=setInterval(show,1000);leave=()=>clearInterval(timer);
   box.append(head('Phone alerts','Alerts reach you when nobody looks at this screen.',badge),bad,
-    h('section',{class:'panel'},cards(p.way,[['off','No phone','Alerts are only on this screen'],['ntfy','App "ntfy"','Easiest: scan a code, done'],['telegram','Telegram','For groups, needs a bot']],v=>{p.way=v;draw()})),h('br'),body);draw();
+    h('section',{class:'panel'},cards(p.way,[['off','Only the Arivien app','Everybody switches it on under "App"'],['ntfy','App "ntfy"','Easiest: scan a code, done'],['telegram','Telegram','For groups, needs a bot']],v=>{p.way=v;draw()})),h('br'),body);draw();
 };
 
 // ---- Home Assistant ----

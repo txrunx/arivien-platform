@@ -1,0 +1,17 @@
+{
+  "name": "Arivien",
+  "short_name": "Arivien",
+  "description": "Alerts from your cameras",
+  "id": "/",
+  "start_url": "/#/alerts",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1719",
+  "theme_color": "#0b1719",
+  "icons": [
+    { "src": "/login/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/login/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/login/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [{ "name": "Alerts that need you", "url": "/#/alerts/waiting" }]
+}

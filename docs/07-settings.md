@@ -78,6 +78,32 @@ A ready area brings its rule, its time and its hours. You only draw it. All of i
 
 ## 7.5 Phone
 
+### The Arivien app
+
+Every person switches it on for their own phone or computer under **App**, also a guard. Nothing has to
+be chosen by an administrator, and no store and no other company is needed.
+
+1. **Trust Arivien.** Load the certificate on the login page and trust it on the phone. Without this the
+   browser allows no app. With a certificate that phones know already, this step falls away.
+2. **Put Arivien on the first screen.** Android: "Install the app". iPhone: in Safari tap Share, "Add to
+   Home Screen", and open it from there (iOS 16.4 or newer).
+3. **Switch the messages on** and send a test.
+
+A tap on the message opens the alert. For that the phone must be in the same network or use a VPN; the
+message itself arrives everywhere. Each message is encrypted for one phone. Google, Apple, Mozilla or
+Microsoft carry it and cannot read it. Pictures are never in it.
+
+Signing out switches the phone off. A new password or removing the login switches off all phones of
+this person. An app that was deleted leaves the list by itself. One person can have 10 devices.
+
+It is a web app: the same page, installed. It is not in Google Play or the App Store. **It was tested
+with a pretend push service and not on a real phone.** The computer must reach the internet, because the
+push services are there.
+
+ntfy and Telegram work next to it. When one of them is broken, the others go on.
+
+### ntfy and Telegram
+
 **ntfy:** save, install the app, scan the code. On an iPhone type the channel. Whoever knows the channel
 can read the messages. An own ntfy server can be set.
 

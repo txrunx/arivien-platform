@@ -63,7 +63,7 @@ flowchart TB
     caddy["caddy<br/>TLS and login"]
   end
   person([Person])
-  phone([Phone, over ntfy or Telegram])
+  phone([Phone, over the Arivien app, ntfy or Telegram])
   ha([Home Assistant])
   cam --> frigate --> mqtt
   mqtt -->|frigate/events| norm -->|normalized| guard -->|guarded| harness

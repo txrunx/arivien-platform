@@ -211,10 +211,12 @@ dependencies = [
 name = "event-store"
 version = "0.7.0"
 dependencies = [
+ "base64",
  "chrono",
  "chrono-tz",
  "oxrdf",
  "oxttl",
+ "ring",
  "rumqttc",
  "rusqlite",
  "serde",
@@ -653,7 +655,9 @@ dependencies = [
 name = "notifier"
 version = "0.7.0"
 dependencies = [
+ "base64",
  "event-store",
+ "ring",
  "rumqttc",
  "serde",
  "serde_json",

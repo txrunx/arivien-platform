@@ -3,6 +3,7 @@
 //! downstream of the normalizer ever sees a Frigate message.
 
 pub mod about;
+pub mod app;
 pub mod bus;
 pub mod cloud_gate;
 pub mod gates;
