@@ -57,7 +57,7 @@ pages['setup/place']=async box=>{
   const closed=h('div',{class:'chips','data-field':'site.closed_on'}),drawClosed=()=>closed.replaceChildren(...s.site.closed_on.map((d,i)=>h('button',{type:'button','aria-label':'Remove '+d,onclick:()=>{s.site.closed_on.splice(i,1);drawClosed()}},new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'long',year:'numeric'})+'  ×')));drawClosed();
   const day=h('input',{type:'date','aria-label':'Closed day'});day.style.width='180px';
   box.append(head('This place','The kind of place decides which areas Arivien offers you.'),
-    h('p',{class:'note info'},'The name here is only a name. Arivien reports what happens in areas: draw them on the picture of a camera under ',s.cameras.length?link('Areas','#/setup/areas/'+s.cameras[0].id):h('b',{},'Areas'),s.cameras.length?', give each one a name, and save.':' as soon as there is a camera.'),
+    h('p',{class:'note info'},h('span',{},'The name here is only a name. Arivien reports what happens in areas: draw them on the picture of a camera under ',s.cameras.length?h('a',{href:'#/setup/areas/'+s.cameras[0].id},'Areas'):h('b',{},'Areas'),s.cameras.length?', give each one a name, and save.':' as soon as there is a camera.')),
     h('section',{class:'panel'},h('h2',{},'What kind of place is it?'),h('p',{},'You can change everything later.'),cards(s.site.industry,S.industries.map(i=>[i.id,i.name,i.hint]),v=>{
       const old=S.industries.find(i=>i.id===s.site.industry),now=S.industries.find(i=>i.id===v);
       if(!s.site.hours.length||JSON.stringify(old?.hours)===JSON.stringify(s.site.hours)){s.site.hours=[...now.hours];drawHours()}

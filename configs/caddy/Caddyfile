@@ -11,12 +11,20 @@
 (tls) {
 	tls /run/secrets/tls_crt /run/secrets/tls_key
 }
+# Our own small services give every open connection a thread. A connection that Caddy keeps open
+# for later can leave the next request waiting, so it closes them after each answer.
+(short) {
+	transport http {
+		keepalive off
+	}
+}
 # arivien-settings knows who may come in. The headers it sets replace whatever a browser
 # sends in their place. When it does not answer, nobody comes in.
 (login) {
 	import tls
 	@private not path /login /login/*
 	forward_auth @private arivien-settings:8080 {
+		import short
 		uri /auth/check
 		# The question about the login is a plain one, also when a live connection is opened.
 		header_up -Connection
@@ -27,6 +35,7 @@
 }
 (to) {
 	reverse_proxy {args[0]} {
+		import short
 		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
 		header_up -Authorization
 	}
@@ -100,6 +109,7 @@
 	handle @blurred {
 		rewrite * /picture/{re.blurred.1}
 		reverse_proxy arivien-redactor:8080 {
+			import short
 			header_up -Authorization
 			header_up -Cookie
 			header_down Cache-Control "private, no-store"
@@ -129,6 +139,7 @@
 	}
 	handle {
 		reverse_proxy arivien-console:8080 {
+			import short
 			header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
 			header_up -Authorization
 			header_up -Cookie
