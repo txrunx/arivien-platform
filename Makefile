@@ -11,7 +11,7 @@ CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v
 FILES := -v "$(CURDIR)/semantics":/files:ro -e SEMANTICS_DIR=/files
 export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
-.PHONY: install phone phone-test user audit secrets fmt up-core up-full down logs health smoke acceptance settings-test test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace quarantine rag-index rag-eval rag-eval-report lint dependency-audit ci
+.PHONY: install phone phone-test user audit security secrets fmt up-core up-full down logs health smoke acceptance settings-test test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace quarantine rag-index rag-eval rag-eval-report lint dependency-audit ci
 
 secrets:
 	sh scripts/init-secrets.sh
@@ -39,6 +39,9 @@ health:
 	sh scripts/health.sh
 smoke:
 	sh scripts/smoke-test.sh
+# How safe is this installation? docs/08-security-rubric.md
+security:
+	sh scripts/security-rubric.sh
 acceptance:
 	sh scripts/acceptance-test.sh
 # make install NETWORK=1    also for phones and other computers in the network
@@ -70,7 +73,7 @@ semantics-validate:
 # The last camera messages that nobody could read, with the reason
 quarantine:
 	$(CORE) exec -T arivien-normalizer /usr/local/bin/arivien-normalizer --quarantine
-# Ontology, site graph and shapes load, agree with zones.yaml, and judge 25 cases right
+# Ontology, site graph and shapes load, agree with zones.yaml, and judge the cases in tests/golden-set right
 shacl-check:
 	$(CORE) run --rm -T --no-deps $(FILES) -v "$(CURDIR)/tests":/tests:ro arivien-semantic-validator /usr/local/bin/arivien-semantic-validator --check /tests/golden-set/semantics.jsonl
 # Writes semantics/kg.inferred.ttl again after a change of ontology or site graph

@@ -12,7 +12,7 @@ phone, connect Home Assistant, give each person a login.
 
 ```
 Frigate ─▶ normalizer ─▶ guardrails ─▶ harness ─▶ screen            a person decides
-           meaning       pass,         budgets,   phone             ntfy or Telegram
+           meaning       pass,         budgets,   phone             app, ntfy, Telegram
                          suppress,     tool       Home Assistant    lamps, sirens
                          hold,         policy
                          abstain
@@ -61,6 +61,7 @@ More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TE
 | Formal checks: glossary, ontology, site graph, shapes | Real, our own engine for a part of the standards | [3.16](docs/03-system-design.md#316-semantic-validation-pipeline) |
 | Permissions with OPA, check before each tool | Real | [3.17](docs/03-system-design.md#317-pre-tool-use-hook) |
 | Questions with sources | Real, with stored sentences and simple vectors, no language model | [06-rag.md](docs/06-rag.md) |
+| Arivien app: alerts on the phone, encrypted | Real as an installed web page, tested with a pretend push service. **Not on a real phone, not in the app stores** | [7.5](docs/07-settings.md#75-phone) |
 | Screen with signed answers, phone alerts, reminders | Real | [3.6](docs/03-system-design.md#36-harness-design) |
 | Metrics, traces, dashboard, backup | Real | [3.11](docs/03-system-design.md#311-observability--metrics-list) |
 | Pictures in alerts | Real, blurred until somebody asks for the clear one. Measured with 42 public photos, not on a site | [3.23](docs/03-system-design.md#323-pictures) |
@@ -69,7 +70,7 @@ More: [local setup](docs/04-local-setup.md). Last test run: [TEST_RESULTS.md](TE
 | Description of a scene (MiniCPM-V) | **Off.** Connected and tried: the small model saw nothing useful in blurred pictures | [4.14](docs/04-local-setup.md#414-a-local-language-model) |
 | Cloud | The gateway is real and was tested against a pretend cloud. **There is no cloud** | [05](docs/05-cloud-setup.md) |
 
-Of 134 capabilities 91 are built, 22 partly, 1 is prepared and 20 are left out for
+Of 137 capabilities 94 are built, 22 partly, 1 is prepared and 20 are left out for
 now, each with its reason: [the list](docs/00-coverage.md).
 
 ## Documents
@@ -82,6 +83,7 @@ now, each with its reason: [the list](docs/00-coverage.md).
 5. [Cloud setup](docs/05-cloud-setup.md)
 6. [Questions with sources (RAG)](docs/06-rag.md)
 7. [Settings and daily use](docs/07-settings.md)
+8. [Security rubric](docs/08-security-rubric.md): points for an installation, and what is missing
 
 The data contracts are JSON Schema files in [schemas/](schemas).
 

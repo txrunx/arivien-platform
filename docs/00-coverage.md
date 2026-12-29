@@ -26,17 +26,17 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | [L0 Scope and policy](#l0-scope-and-policy) | 3 | 0 | 0 | 0 | 0 |
 | [L1 Normalization](#l1-normalization) | 7 | 2 | 0 | 0 | 1 |
 | [KP-1 Semantic layer](#kp-1-semantic-layer) | 4 | 0 | 0 | 0 | 1 |
-| [KP-2 Ontology and graph](#kp-2-ontology-and-graph) | 3 | 1 | 0 | 0 | 1 |
+| [KP-2 Ontology and graph](#kp-2-ontology-and-graph) | 4 | 1 | 0 | 0 | 1 |
 | [L2 Guardrails](#l2-guardrails) | 9 | 0 | 0 | 0 | 1 |
 | [L3 Agent and harness](#l3-agent-and-harness) | 10 | 6 | 0 | 0 | 3 |
 | [XC-1 Memory](#xc-1-memory) | 4 | 1 | 0 | 0 | 0 |
 | [XC-2 Tooling](#xc-2-tooling) | 5 | 0 | 0 | 0 | 0 |
 | [XC-3 RAG plane](#xc-3-rag-plane) | 14 | 4 | 0 | 0 | 5 |
 | [Semantic shell](#semantic-shell) | 7 | 0 | 0 | 0 | 0 |
-| [L4 Data, security, observability](#l4-data-security-observability) | 5 | 0 | 0 | 0 | 2 |
+| [L4 Data, security, observability](#l4-data-security-observability) | 6 | 0 | 0 | 0 | 2 |
 | [PS Production system](#ps-production-system) | 10 | 2 | 1 | 0 | 5 |
-| [UI Settings and daily use](#ui-settings-and-daily-use) | 10 | 6 | 0 | 0 | 1 |
-| **All 134** | **91** | **22** | **1** | **0** | **20** |
+| [UI Settings and daily use](#ui-settings-and-daily-use) | 11 | 6 | 0 | 0 | 1 |
+| **All 137** | **94** | **22** | **1** | **0** | **20** |
 
 ## L0 Scope and policy
 
@@ -79,6 +79,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | OWL ontology (T-Box) | KP-2 | implemented | `semantics/ontology.owl.ttl`, `make shacl-check` | - | - | - |
 | RDF site graph (A-Box) | KP-2 | implemented | `semantics/kg.rdf.ttl`, `make shacl-check` | - | - | - |
 | OWL-RL inference | KP-2 | partial | `crates/semantic-validator/src/graph.rs`, test `the_inferred_file_is_up_to_date` | Only the rules our files use: subclass, transitive, symmetric, inverse, domain, range, disjoint | Add rules when the ontology needs them. Unknown ones are not reported by the graph | `graph.rs` |
+| Engine compared with the reference engines | KP-2 | implemented | `tests/golden-set/semantics-random.jsonl`, test `random_cases_are_judged_like_the_reference_engines` | - | - | - |
 | Graph as a service of its own (`arivien-kg`) | KP-2 | deferred | - | The graph of one site is a small file. A server would add memory and work, and no answer | When one site has thousands of cameras, or when sites are joined | `semantic_validator::Validator::graph` |
 
 ## L2 Guardrails
@@ -184,6 +185,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 
 | Capability | Layer | Status | Evidence | Why not covered (if not) | Next step | Seam / plug-in point |
 |---|---|---|---|---|---|---|
+| Security rubric with points, asked on the running stack | L4 | implemented | `scripts/security-rubric.sh`, `make security`, `docs/08-security-rubric.md` | - | - | - |
 | Metrics, traces, dashboard | L4 | implemented | `configs/`, profile `obs`, all names of design 3.11: `make acceptance` | - | - | - |
 | Alert when events are held and none is suppressed | L4 | implemented | `HeldAndNothingSuppressed` in `configs/prometheus/alerts.yml` | - | - | - |
 | Warning when a model or Frigate gets another version | L4 | deferred | images and models are pinned, so a version changes only in a commit | A commit can be tested: `make test-golden`, `make rag-eval` | When versions come from a registry | `configs/prometheus/alerts.yml` |
@@ -219,6 +221,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 
 | Capability | Layer | Status | Evidence | Why not covered (if not) | Next step | Seam / plug-in point |
 |---|---|---|---|---|---|---|
+| Arivien app with encrypted messages | UI | implemented | `crates/notifier/src/push.rs`, `crates/console/src/phone.js`, `make settings-test`. Not tried on a real phone | - | - | - |
 | Whole setup on the screen, no file to edit | UI | implemented | `crates/settings/src/lib.rs`, `make settings-test`, `docs/07-settings.md` | - | - | - |
 | Add a camera with a test picture before saving | UI | partial | test `a_camera_is_tried_before_it_is_saved`, tried by hand with one webcam | Addresses of brands and ONVIF were not tried on real cameras | Try each brand at the first site | `makers` in `crates/console/src/setup.js` |
 | Find cameras in the network | UI | partial | `crates/settings/src/find.rs`, service `arivien-finder` | Looks for the streaming ports only. Never tried in a network with cameras | Try it at the first site | `crates/settings/src/find.rs` |
@@ -257,3 +260,4 @@ The largest gaps, in the order in which they help most:
 | 2026-12-23 | 0.5.0 | 81 | 16 | 1 | 0 | 19 | Blurred pictures, planner for a local model, tickets, other cameras, cloud gateway, 200 golden cases, format check. JSON schemas, quarantine, abstain, cooldown, policy version check, failure attribution, tool order audit, interventions. Status `deferred`, and rows for wishes that had none |
 | 2026-12-24 | 0.6.0 | 88 | 19 | 1 | 0 | 20 | New layer UI: settings page, roles, areas drawn on the picture, ready setups, reports, Home Assistant |
 | 2026-12-27 | 0.7.0 | 91 | 22 | 1 | 0 | 20 | After the first reports of testers: live video, recordings, areas with up to 30 corners that count at once, animals and things, pictures on the phone, questions about ignored events, clear messages when something is not connected |
+| 2026-12-29 | 0.7.0 | 94 | 22 | 1 | 0 | 20 | Arivien app for phones, security rubric, ontology engine compared with pyshacl and owlrl: a harmless event could hide a serious one in the shapes, closed |

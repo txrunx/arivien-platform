@@ -29,5 +29,6 @@ jobs:
       - run: make smoke
       - run: make acceptance
       - run: make settings-test
+      - run: MIN=80 make security
       - if: failure()
         run: docker compose --profile '*' logs --tail 100

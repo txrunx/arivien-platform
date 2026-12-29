@@ -11,6 +11,24 @@ version 0.5. CI has to show that the Dockerfiles work. Clippy and `cargo audit` 
 **The camera was a public test photo that moves**, sent the way a webcam sends its pictures. No real
 network camera, phone, Telegram, Home Assistant or iPhone was here.
 
+## 29 December 2026
+
+After the reports of the testers, the Arivien app, the security rubric and the comparison of the
+ontology engine. On Linux in the cloud, with pretend cameras, phones, push service and Home Assistant.
+**No real phone, camera or Frigate was here.**
+
+| What | Result |
+|---|---|
+| `cargo test --workspace`, clippy, format | 234 passed, 0 failed |
+| `make acceptance`, `make settings-test`, `make smoke` on a clean installation | 61, 39 and all passed |
+| `make policy-check`, `make shacl-check`, `make rag-eval` | 18 of 18; 36 cases, 0 wrong; 44 of 44 |
+| Random messages, our ontology engine against pyshacl 0.40.2 and owlrl 7.6.2 | 4,675 cases, 0 different |
+| Damaged ontology, graph, shape and policy files | 14 of 14 refused with a reason |
+| Arivien app from the event to the notification, messages opened with another library | 42 of 42 |
+| `make security` | 83 of 100, every must met; six holes made on purpose were all found |
+
+## 27 December 2026
+
 | No. | What | Key output | Result |
 |---|---|---|---|
 | 1 | `cargo test --workspace` | 192 tests passed, 0 failed | Pass |

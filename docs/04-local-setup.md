@@ -124,6 +124,7 @@ disk space and 1 GB of memory. Settings: [`configs/frigate/webcam.yml`](../confi
 | Setting | Default | Meaning |
 |---|---|---|
 | `TZ` | `Asia/Kolkata` | Time zone |
+| `PUSH_CONTACT` | `mailto:admin@example.com` | Whom the push services may write to about the app |
 | `ARIVIEN_VERSION` | `0.7.0` | Image version. **Raise it in your own `.env` after an update** |
 | `MIN_DURATION_S` | empty | For tests. Empty means `semantics/thresholds.yaml` |
 | `TRACK_TIMEOUT_S` | `300` | Silence after which an object counts as gone |
@@ -206,7 +207,9 @@ To do on each customer site:
 - [ ] Encrypt the disk. Volumes and backups are not encrypted by Arivien.
 - [ ] Remove the user `mock-camera` from `configs/mosquitto/acl` and `scripts/init-secrets.sh`.
 - [ ] Put cameras in a network of their own without internet.
-- [ ] Tell the customer that phone messages pass through ntfy or Telegram, or use an own server.
+- [ ] Set `PUSH_CONTACT` in `.env` to a real mail address of the operator.
+- [ ] Tell the customer that messages of the app pass, encrypted, through the push service of the phone,
+  and that ntfy and Telegram can read theirs. An own ntfy server is possible.
 - [ ] Before `EDGE_BIND=0.0.0.0`: use a trusted certificate and a firewall.
 - [ ] Copy backups to another device.
 - [ ] Agree how long events are kept, and tell staff about the cameras.
@@ -330,6 +333,7 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `logs` | Follows all logs. `make logs S=notifier` shows one service, the short name is enough |
 | `health` | Waits up to 90 s until all are healthy |
 | `smoke`, `acceptance` | Tests on the running stack |
+| `security` | Points for the security of the running stack: [rubric](08-security-rubric.md) |
 | `test`, `test-golden` | Rust tests. Without `cargo` they run in a container |
 | `install`, `install NETWORK=1` | Installs a site, also for other computers in the network |
 | `settings-test` | Settings, users and Home Assistant on the running stack |
@@ -339,7 +343,7 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `backup`, `restore` | See 4.11 |
 | `policy-check` | Checks and tests the Rego policies |
 | `semantics-validate` | Checks YAML files and glossary |
-| `shacl-check` | Checks ontology, graph and shapes with 25 cases, prints the times |
+| `shacl-check` | Checks ontology, graph and shapes with 36 cases, prints the times |
 | `kg-infer` | Writes `semantics/kg.inferred.ttl` again |
 | `trace EVENT=id` | How one event was understood and handled |
 | `rag-index` | Builds the index for questions anew |
