@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 for tool in docker openssl; do command -v $tool >/dev/null || { echo "Missing: $tool. See docs/04-local-setup.md, 4.2."; exit 1; }; done
 docker compose version >/dev/null 2>&1 || { echo "Missing: Docker Compose. See docs/04-local-setup.md, 4.2."; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker does not answer. Is it running, and may you use it (sudo)?"; exit 1; }
-host=localhost network=no profiles="--profile core --profile frigate"
+host=$(sh scripts/address.sh) network=no profiles="--profile core --profile frigate"
 for option in "$@"; do
   case $option in
     --network) network=yes ;;

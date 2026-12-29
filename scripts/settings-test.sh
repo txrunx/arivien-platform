@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 core="docker compose --profile core"
-base=https://127.0.0.1:8443
+host=$(sh scripts/address.sh)
+base=https://$host:8443
 now=$(date +%s)
 run=$now.$$
 dir=$(mktemp -d)
@@ -45,9 +46,9 @@ wait_text "a login made at the computer works" 'as "$admin" GET /settings/api/pu
 docker compose --profile dev up -d --wait --no-deps home-stub >/dev/null 2>&1
 
 # ---- the door ----
-expect "http:// goes on to https://" "$(curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8443/live)" "308 https://127.0.0.1:8443/live"
+expect "http:// goes on to https://" "$(curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$host:8443/live")" "308 $base/live"
 has "everybody can load the certificate of the site" "$(as - GET /login/certificate.crt)" "BEGIN CERTIFICATE"
-expect "with it the browser has nothing to warn about" "$(curl -s --max-time 10 --cacert certs/ca.crt -o /dev/null -w '%{http_code}' https://localhost:8443/login)" 200
+expect "with it the browser has nothing to warn about" "$(curl -s --max-time 10 --cacert certs/ca.crt -o /dev/null -w '%{http_code}' "$base/login")" 200
 day=$((now / 86400 * 86400))
 for p in stream/gate live/gate "film/gate/$day/$((day + 60))" "hls/gate/$day/$((day + 60))/master.m3u8"; do
   code=$(curl -sk --http1.1 --max-time 10 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$base/camera/$p")

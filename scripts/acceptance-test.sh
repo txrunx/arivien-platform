@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 core="docker compose --profile core"
+base=https://$(sh scripts/address.sh):8443
 dev="docker compose --profile core --profile dev run --rm -T --no-deps"
 now=$(date +%s)
 run=$now.$$    # event ids look like those of Frigate: 1766400000.123-name
@@ -109,10 +110,10 @@ echo "PASS  the measurements of the design are there"
 
 # ---- questions ----
 login="admin:$(cat secrets/caddy_admin)"
-picture() { curl -sk --max-time 10 "$@" "https://127.0.0.1:8443/camera/blurred/$run-person" | wc -c | tr -d ' '; }
+picture() { curl -sk --max-time 10 "$@" "$base/camera/blurred/$run-person" | wc -c | tr -d ' '; }
 expect "the screen shows the blurred picture" "$(picture -u "$login")" "$blurred"
-expect "and not without a login" "$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' "https://127.0.0.1:8443/camera/blurred/$run-person")" 401
-question() { curl -sk --max-time 10 -u "$login" -H 'Content-Type: application/json' -H 'X-Arivien-Action: 1' -d "{\"question\":\"$1\"}" https://127.0.0.1:8443/api/ask; }
+expect "and not without a login" "$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' "$base/camera/blurred/$run-person")" 401
+question() { curl -sk --max-time 10 -u "$login" -H 'Content-Type: application/json' -H 'X-Arivien-Action: 1' -d "{\"question\":\"$1\"}" "$base/api/ask"; }
 for _ in $(seq 1 25); do [ "$(inside GET arivien-rag 8080 /health | grep -c '"ok":true')" = 1 ] && case $(question "person in the loading bay after midnight") in *$run-night*) break ;; esac; sleep 1; done
 night_answer=$(question "person in the loading bay after midnight")
 has "a question is answered with the event as its source" "$night_answer" "$run-night:loitering"
@@ -173,7 +174,7 @@ echo "PASS  the phone message holds no place names"
 
 id="$run-phone:unauthorized_presence" body="{\"alert_id\":\"$run-phone:unauthorized_presence\",\"verdict\":\"approved\",\"note\":\"test\"}"
 ask() { curl -sk -o /dev/null -w '%{http_code}' --max-time 10 -H 'Content-Type: application/json' "$@"; }
-url=https://127.0.0.1:8443/api/decide
+url=$base/api/decide
 expect "no answer without a login" "$(ask -H 'X-Arivien-Action: 1' -d "$body" $url)" 401
 expect "no answer from another website" "$(ask -u "$login" -d "$body" $url)" 403
 forged=$(inside POST arivien-console 8080 /api/decide "$body" "$(printf 'X-Arivien-User: admin\r\nX-Arivien-Action: 1\r\n.')" | head -1 | cut -d' ' -f2)

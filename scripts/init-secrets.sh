@@ -29,7 +29,7 @@ if [ $new = 1 ] || [ ! -s secrets/mosquitto_users ]; then
 fi
 # The certificate names every address of this computer. One that Arivien made is made again when
 # an address is missing; one that you put here yourself is never touched.
-address=${SITE_ADDRESS:-localhost} renewed=0
+address=${SITE_ADDRESS:-$(sh scripts/address.sh)} renewed=0
 case $address in *[!0-9.]*) names="DNS:$address" ;; *) names="IP:$address" ;; esac
 [ "$address" = localhost ] && names="DNS:localhost"
 text=$(openssl x509 -in certs/server.crt -noout -text 2>/dev/null || true)
@@ -65,5 +65,5 @@ chmod -R u=rwX,go=rX secrets/* certs/*
 if [ $new = 1 ] && [ -n "$(docker compose --profile core ps -q mosquitto 2>/dev/null)" ]; then docker compose --profile core restart mosquitto; fi
 if [ $renewed = 1 ] && [ -n "$(docker compose --profile core ps -q caddy 2>/dev/null)" ]; then docker compose --profile core restart caddy mosquitto; fi
 [ -e .env ] || cp .env.example .env
-echo "Secrets are ready. Sign in at https://localhost:8443 as admin. The first password is in secrets/caddy_admin."
+echo "Secrets are ready. Sign in at https://$address:8443 as admin. The first password is in secrets/caddy_admin."
 echo "It counts until admin chooses another one. Forgotten? sh scripts/add-user.sh admin admin"

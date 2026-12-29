@@ -141,7 +141,7 @@ disk space and 1 GB of memory. Settings: [`configs/frigate/webcam.yml`](../confi
 | `MOCK_PAUSE_S` | `20` | Pretend camera: seconds between two rounds |
 | `BACKUP_EVERY_S`, `BACKUP_KEEP` | 86400, 14 | Backup rhythm and number |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | `make up-full` sets it |
-| `EDGE_BIND` | `127.0.0.1` | `0.0.0.0` opens the dashboards to the network |
+| `EDGE_BIND` | `127.0.0.1` | `0.0.0.0` opens the dashboards to the network. For a second installation on the same computer: another address such as `127.0.0.7`, then `make secrets` once for its certificate |
 | `FRIGATE_SHM` | `256mb` | About 64 MB per 1080p camera |
 | `FRIGATE_MEMORY` | `4g` | Most memory for Frigate |
 
