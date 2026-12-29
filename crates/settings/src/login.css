@@ -12,7 +12,7 @@ input{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px soli
 .stay input{width:18px;height:18px;margin:0;accent-color:var(--go)}
 button{width:100%;min-height:46px;font:inherit;font-weight:650;color:var(--on);background:var(--go);border:0;border-radius:8px;cursor:pointer}
 button:disabled{opacity:.6;cursor:wait}
-:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+:focus-visible,input:focus{outline:2px solid var(--go);outline-offset:2px}
 #error{color:var(--red);font-size:15px;margin-bottom:14px}
 .help{color:var(--soft);font-size:14px;margin-top:12px}.help p{margin:8px 0}.help summary{cursor:pointer}.help a,.help b{color:var(--ink)}
 pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;color:var(--ink)}

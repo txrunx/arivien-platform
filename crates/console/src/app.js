@@ -290,7 +290,7 @@ pages['']=async box=>{
   const phone={ok:'On',off:'Off',failing:'Fails',unfinished:'Not finished'}[status.phone?.state]||'Off';
   const grid=h('div',{class:'cams'},site.cameras.slice(0,6).map(c=>camera(c,{areas:localStorage.areas!=='0'})));
   const latest=[...w.alerts,...i.alerts].sort((a,b)=>b.alert.created_at-a.alert.created_at).slice(0,6);
-  box.append(head(site.site||'Overview',w.waiting?many(w.waiting,'alert needs','alerts need')+' an answer.':'Everything is quiet.'),checklist(),heldNote(w)||'',
+  box.append(head('Overview',(site.site?site.site+'. ':'')+(w.waiting?many(w.waiting,'alert needs','alerts need')+' an answer.':'Everything is quiet.')),checklist(),heldNote(w)||'',
     status.phone?.state==='failing'?h('p',{class:'note bad'},'Phone messages do not arrive. '+status.phone.error):'',
     h('div',{class:'tiles'},tile(w.waiting,'Need your answer','#/alerts',w.waiting&&'hot'),tile(live+' of '+all,'Cameras live','#/live',live<all&&'bad'),tile(sum(r=>r.event_type==='person_entered'),'People came in today','#/reports'),tile(day?.alerts?.all??0,'Alerts today','#/reports'),tile(phone,'Phone alerts',isAdmin()?'#/setup/phone':'#/')),
     h('div',{class:'cols'},h('div',{},site.cameras.length?grid:noCameras()),h('div',{class:'panel'},h('h2',{},'Latest alerts'),h('div',{class:'list'},latest.map(x=>item(x,'#/alerts/'+(x.alert.requires_human_approval?'waiting':'information')+'/'+encodeURIComponent(x.alert.alert_id)))),!latest.length&&h('p',{class:'soft'},'No alert yet. When a camera sees something in an area, it appears here.'))));
