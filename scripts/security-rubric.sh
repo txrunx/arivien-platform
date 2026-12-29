@@ -40,7 +40,8 @@ get() { curl -sk --max-time 15 "$@"; }
 code() { get -o /dev/null -w '%{http_code}' "$@"; }
 post() { path=$1 body=$2; shift 2; get "$@" -H 'Content-Type: application/json' -H 'X-Arivien-Action: 1' -d "$body" "$base$path"; }
 inside() { # METHOD host port path body
-  printf '%s %s HTTP/1.0\r\nContent-Length: %s\r\n\r\n%s' "$1" "$4" "$(printf %s "$5" | wc -c)" "$5" | $core exec -T mosquitto nc -w 5 "$2" "$3" 2>/dev/null
+  # The line stays open for a second: OPA stops working on a question when the other side hangs up.
+  { printf '%s %s HTTP/1.0\r\nContent-Length: %s\r\n\r\n%s' "$1" "$4" "$(printf %s "$5" | wc -c)" "$5"; sleep 1; } | $core exec -T mosquitto nc -w 5 "$2" "$3" 2>/dev/null
 }
 box() { docker inspect -f "$1" $ids 2>/dev/null; }
 
