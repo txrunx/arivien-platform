@@ -9,10 +9,14 @@ use event_store::{
 };
 use serde_json::{json, Value};
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tiny_http::{Header, Response, Server};
 
 const SERVICE: &str = "arivien-console";
+/// So many questions at the same time
+const MOST_QUESTIONS: usize = 4;
 const REMIND_NO_LONGER_AFTER_S: f64 = 24.0 * 3600.0;
 
 fn key(name: &str, default: &str) -> String {
@@ -24,7 +28,8 @@ fn key(name: &str, default: &str) -> String {
 
 fn main() {
     let store = Store::open(env("DB_PATH", "/data/arivien.db")).expect("event store");
-    let keys = Keys { proxy: key("PROXY_KEY_FILE", "/run/secrets/console_proxy_key"), approval: key("APPROVAL_KEY_FILE", "/run/secrets/approval_key") };
+    let keys =
+        Arc::new(Keys { proxy: key("PROXY_KEY_FILE", "/run/secrets/console_proxy_key"), approval: key("APPROVAL_KEY_FILE", "/run/secrets/approval_key") });
     if std::env::args().nth(1).as_deref() == Some("--audit") {
         let (all, bad) = audit(&store, &keys).expect("approvals");
         println!("{all} answers, {} changed afterwards", bad.len());
@@ -48,6 +53,7 @@ fn main() {
     let bus = Bus::connect(SERVICE, &[TOPIC_PHONE]);
     let mut phone = Value::Null;
     let mut next_check = 0.0;
+    let asking = Arc::new(AtomicUsize::new(0));
     let (mut told, mut next_word) = (None, 0.0);
     loop {
         if let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(1)) {
@@ -56,7 +62,24 @@ fn main() {
                 phone["chats"] = Value::Null; // names of people, for administrators only
                 bus.done(&m);
             }
-            answer(request, &store, &keys, &phone, &gates);
+            if request.url() == "/api/ask" && asking.load(Ordering::Relaxed) < MOST_QUESTIONS {
+                // A language model needs seconds for a question. Nobody waits with an answer to an
+                // alert for that.
+                let (asking, keys) = (asking.clone(), keys.clone());
+                asking.fetch_add(1, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    match Store::open(env("DB_PATH", "/data/arivien.db")) {
+                        Ok(store) => answer(request, &store, &keys, &Value::Null, &Gates::from_env()),
+                        Err(_) => drop(request.respond(Response::from_string("{}").with_status_code(503))),
+                    }
+                    asking.fetch_sub(1, Ordering::Relaxed);
+                });
+            } else if request.url() == "/api/ask" {
+                let busy = json!({"error": "Many questions are asked right now. Please try again in a moment."});
+                let _ = request.respond(Response::from_string(busy.to_string()).with_status_code(503));
+            } else {
+                answer(request, &store, &keys, &phone, &gates);
+            }
         }
         if now() < next_check {
             continue;
@@ -99,7 +122,8 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
             _ => Err("the policy forbids this".into()),
         }
     };
-    let ask = |q: &str| web::post(&format!("{}/query", web::url("RAG_URL", "http://arivien-rag:8080")), &json!({ "text": q }), Duration::from_secs(5));
+    let wait = Duration::from_secs_f64(env_num("ASK_SECONDS", 5.0).clamp(1.0, 180.0));
+    let ask = |q: &str| web::post(&format!("{}/query", web::url("RAG_URL", "http://arivien-rag:8080")), &json!({ "text": q, "write": true }), wait);
     let reply = handle(
         &Request {
             method: &method,

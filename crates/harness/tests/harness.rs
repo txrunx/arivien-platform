@@ -88,6 +88,7 @@ fn seen(event_type: EventType, zone: &str, duration_s: f64) -> GuardedEvent {
         duration_s,
         semantics_version: String::new(),
         redacted_snapshot_ref: None,
+        went_on: false,
         raw_payload: None,
     };
     let g = guardrail_engine::guard(&event, Ok(&Semantics::load(format!("{ROOT}/semantics")).unwrap()));

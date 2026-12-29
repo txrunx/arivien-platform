@@ -1,5 +1,6 @@
 //! Semantic layer: governed business definitions, loaded from versioned YAML.
 
+use crate::about::About;
 use crate::glossary::Glossary;
 use crate::EventType;
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
@@ -142,6 +143,8 @@ pub struct Semantics {
     thresholds: Thresholds,
     events: Events,
     pub glossary: Glossary,
+    /// Empty while the site is set up with files.
+    pub about: About,
 }
 
 /// What an object is so far. `reached` says whether it lasted long enough.
@@ -165,6 +168,7 @@ impl Semantics {
             thresholds: read(dir, "thresholds.yaml")?,
             events: read(dir, "events.yaml")?,
             glossary: Glossary::load(dir.join("glossary.ttl"))?,
+            about: if dir.join("about.yaml").exists() { read(dir, "about.yaml")? } else { About::default() },
         };
         // MIN_DURATION_S overrides the file for a test; the version then says so.
         if let Ok(v) = std::env::var("MIN_DURATION_S").map(|v| v.trim().to_string()) {
@@ -302,6 +306,19 @@ impl Semantics {
         }
     }
 
+    /// What people call this camera or area
+    pub fn called(&self, id: &str) -> String {
+        self.about.name(id).map_or_else(|| id.replace('_', " "), String::from)
+    }
+
+    /// The area where a person is reported soonest, with an alert that waits for an answer, and
+    /// after how many seconds. None when no such area is drawn, or all of them are open now.
+    pub fn closed_area(&self, at: f64) -> Option<(&str, f64)> {
+        let t = EventType::UnauthorizedPresence;
+        let closed = self.zones.zones.iter().filter(|(_, z)| z.class == "restricted" && z.alert && !self.is_open(z, at));
+        closed.map(|(name, _)| (name.as_str(), self.min_duration(t, Some(name)))).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     pub fn enough_evidence(&self, duration_s: f64) -> bool {
         duration_s >= self.thresholds.min_duration_s
     }
@@ -435,5 +452,17 @@ mod tests {
         let h = Hours::try_from("fri 22:00-06:00".to_string()).unwrap();
         let t = |h| NaiveTime::from_hms_opt(h, 0, 0).unwrap();
         assert!(h.contain(Weekday::Fri, t(23)) && h.contain(Weekday::Sat, t(5)) && !h.contain(Weekday::Fri, t(5)));
+    }
+
+    #[test]
+    fn the_smoke_test_finds_a_closed_area_or_none() {
+        let s = Semantics::load(DIR).unwrap();
+        let (zone, seconds) = s.closed_area(1766400000.0).expect("the example has one");
+        assert!(s.classify("person", &[zone.to_string()], seconds, 1766400000.0).event_type == EventType::UnauthorizedPresence && s.alerts_wanted(zone));
+        let mut none = Semantics::load(DIR).unwrap();
+        none.zones.zones.values_mut().for_each(|z| z.alert = false);
+        assert_eq!(none.closed_area(1766400000.0), None, "an area that is only counted leads to no alert");
+        none.zones.zones.clear();
+        assert_eq!(none.closed_area(1766400000.0), None);
     }
 }

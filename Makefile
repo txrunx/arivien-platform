@@ -32,8 +32,9 @@ up-full: secrets
 	OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 $(FULL) up -d --build
 down:
 	$(ALL) down
+# make logs S=notifier      one service, the short name is enough
 logs:
-	$(ALL) logs -f --tail 100
+	sh scripts/logs.sh $(S)
 health:
 	sh scripts/health.sh
 smoke:

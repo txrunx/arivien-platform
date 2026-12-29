@@ -279,7 +279,7 @@ impl Indexer<'_> {
                 let clip = Chunk {
                     kind: "clip".into(),
                     ref_id: format!("clip:{key}"),
-                    text: mask(&format!("Picture of camera {}: {said}", c.camera.as_deref().unwrap_or_default())),
+                    text: mask(&format!("Picture of camera {}: {said}", c.camera.as_deref().map_or("", |c| self.semantics.about.name(c).unwrap_or(c)))),
                     ..c.clone()
                 };
                 there.insert(clip.ref_id.clone());
@@ -349,9 +349,10 @@ impl Indexer<'_> {
             _ => "",
         };
         let sentence = format!(
-            "{}: {label} in {}, camera {camera}, {}, for {seconds:.0} s when it was reported{state}",
+            "{}: {label} in {}, camera {}, {}, for {seconds:.0} s when it was reported{state}",
             title(&kind),
-            zone.as_deref().unwrap_or("no zone").replace('_', " "),
+            zone.as_deref().map_or("no zone".into(), |z| self.semantics.called(z)),
+            self.semantics.about.name(&camera).unwrap_or(&camera),
             local(starts, self.semantics.timezone()).format("%a %-d %b %Y %H:%M"),
         );
         let mut synonyms = BTreeSet::new();
@@ -416,7 +417,11 @@ impl Indexer<'_> {
             let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
             for e in &events {
                 *kinds
-                    .entry(format!("{} in {}", title(e.event_type.as_deref().unwrap_or_default()), e.zone.as_deref().unwrap_or("no zone").replace('_', " ")))
+                    .entry(format!(
+                        "{} in {}",
+                        title(e.event_type.as_deref().unwrap_or_default()),
+                        e.zone.as_deref().map_or("no zone".into(), |z| self.semantics.called(z))
+                    ))
                     .or_default() += 1;
             }
             let mut kinds: Vec<_> = kinds.into_iter().collect();
@@ -438,6 +443,34 @@ impl Indexer<'_> {
             )?;
         }
         Ok(())
+    }
+
+    /// The cameras, areas and opening hours of the settings page, one source each.
+    fn setup(&self) -> Vec<(String, String, String)> {
+        let about = &self.semantics.about;
+        if about.is_empty() {
+            return vec![];
+        }
+        let many = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let named = |names: Vec<String>| if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) };
+        // "2027-01-26" looks like a phone number to mask()
+        let day = |d: &String| d.parse::<NaiveDate>().map_or_else(|_| d.clone(), |d| d.format("%-d %b %Y").to_string());
+        let cameras: Vec<_> = about.cameras.iter().map(|c| c.name.clone()).collect();
+        let areas: Vec<_> = about.areas().map(|(c, a)| format!("{} on camera {}", a.name, c.name)).collect();
+        let hours = if about.hours.is_empty() { "No opening hours are set".to_string() } else { format!("Opening hours: {}", about.hours.join(", ")) };
+        let closed = if about.closed_on.is_empty() {
+            String::new()
+        } else {
+            format!(". Closed days: {}", about.closed_on.iter().map(day).collect::<Vec<_>>().join(", "))
+        };
+        let mut out = vec![
+            (setup_ref("camera", ""), format!("{} {}", many(cameras.len(), "camera"), named(cameras.clone())).replace(" :", ":"), String::new()),
+            (setup_ref("area", ""), format!("{} {}", many(areas.len(), "area"), named(areas.clone())).replace(" :", ":").trim().into(), String::new()),
+            (setup_ref("hours", ""), format!("{hours}{closed}"), "holidays, closing time".into()),
+        ];
+        out.extend(about.cameras.iter().map(|c| (setup_ref("camera", &c.id), c.sentence(), String::new())));
+        out.extend(about.areas().map(|(c, a)| (setup_ref("area", &a.id), a.sentence(&c.name), String::new())));
+        out
     }
 
     /// Every part under a "## " heading of DIR/<site>/*.md is one source.
@@ -472,12 +505,25 @@ impl Indexer<'_> {
                 changed.new_or_changed += usize::from(self.index.put(&c, self.embedder).map_err(|e| e.to_string())?);
             }
         }
+        for (ref_id, text, synonyms) in self.setup() {
+            let c = Chunk { kind: "document".into(), ref_id, site: site.into(), text: mask(&text), synonyms, ..Default::default() };
+            there.insert(c.ref_id.clone());
+            changed.new_or_changed += usize::from(self.index.put(&c, self.embedder).map_err(|e| e.to_string())?);
+        }
         let gone = self.index.list(&Filter { site: site.into(), kinds: vec!["document".into()], ..Default::default() }).map_err(|e| e.to_string())?;
         for c in gone.iter().filter(|c| !there.contains(&c.ref_id)) {
             self.index.remove(&c.ref_id).map_err(|e| e.to_string())?;
             changed.removed += 1;
         }
         Ok(changed)
+    }
+}
+
+/// The source for a camera, an area, or all of them. It is named like a part of a site document.
+pub fn setup_ref(kind: &str, id: &str) -> String {
+    match (kind, id) {
+        (one, "") => format!("doc:settings#{}s", one.trim_end_matches('s')),
+        _ => format!("doc:settings#{kind}-{id}"),
     }
 }
 

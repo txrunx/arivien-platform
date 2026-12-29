@@ -355,20 +355,34 @@ make rag-eval-report    # also gives the numbers to Prometheus
 
 ```text
 44 questions                   recall@5 precision   MRR citations faithful abstention routes
-as configured                      0.97      0.99  0.95      1.00     1.00       0.98   1.00
-without routing                    0.61      0.94  0.59      1.00     1.00       0.73   0.43
-without hybrid                     0.97      0.99  0.95      1.00     1.00       0.98   1.00
-with multi_query                   0.97      0.99  0.95      1.00     1.00       0.98   1.00
-without rag_fusion                 0.97      0.99  0.95      1.00     1.00       0.98   1.00
-without multi_representation       0.97      0.99  0.95      1.00     1.00       0.98   1.00
-without summaries                  0.93      0.96  0.92      1.00     1.00       0.98   0.95
-without rerank                     0.97      0.96  0.95      1.00     1.00       0.98   1.00
-without self_correction            0.82      0.99  0.80      1.00     1.00       0.86   0.93
+as configured                      1.00      1.00  1.00      1.00     1.00       1.00   1.00
+without routing                    0.61      0.94  0.59      1.00     1.00       0.73   0.41
+without hybrid                     1.00      1.00  1.00      1.00     1.00       1.00   1.00
+with multi_query                   1.00      1.00  1.00      1.00     1.00       1.00   1.00
+without rag_fusion                 1.00      1.00  1.00      1.00     1.00       1.00   1.00
+without multi_representation       0.97      1.00  0.97      1.00     1.00       0.98   1.00
+without summaries                  0.96      0.97  0.97      1.00     1.00       1.00   0.95
+without rerank                     1.00      0.95  0.98      1.00     1.00       1.00   1.00
+without self_correction            0.88      1.00  0.88      1.00     1.00       0.91   0.95
 ```
 
-Two of 44 questions are still wrong: "Are lorries allowed in the morning?" is not answered,
-although a document has it, and "Which alerts were a false alarm?" also shows a document. The full
-output is in [TEST_RESULTS.md](../TEST_RESULTS.md).
+All 44 are right. Rules are written in other words than questions, so in a document "may" also counts
+for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 44 questions
+are few: a site will find others. Older output is in [TEST_RESULTS.md](../TEST_RESULTS.md).
+
+### 9.4a Cameras, areas and a language model
+
+The settings page writes `about.yaml` beside the rules: names of cameras and areas, what they look for
+and when a rule applies. No address, login or password is in it. The index holds it as
+`doc:settings#...`, so "Which cameras are there?" and "What does camera Gate look for?" have an answer,
+and events are found by the names that people gave.
+
+With `compose.agent.yml` the local model helps on the page Ask (`crates/rag/src/model.rs`). It says a
+question again that nobody understood, and writes the answer from the sources. What it writes is thrown
+away when a sentence names no source, has a number that is not in the source, or uses mostly other
+words. This check does not prove that a sentence is right: the sources stay below it. Refused questions
+never reach the model. One question at a time; without a model everything works as before.
+Tests: `crates/rag/tests/site.rs`.
 
 ### 9.5 Regression policy
 

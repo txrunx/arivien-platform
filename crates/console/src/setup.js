@@ -57,6 +57,7 @@ pages['setup/place']=async box=>{
   const closed=h('div',{class:'chips','data-field':'site.closed_on'}),drawClosed=()=>closed.replaceChildren(...s.site.closed_on.map((d,i)=>h('button',{type:'button','aria-label':'Remove '+d,onclick:()=>{s.site.closed_on.splice(i,1);drawClosed()}},new Date(d+'T12:00').toLocaleDateString([],{day:'numeric',month:'long',year:'numeric'})+'  ×')));drawClosed();
   const day=h('input',{type:'date','aria-label':'Closed day'});day.style.width='180px';
   box.append(head('This place','The kind of place decides which areas Arivien offers you.'),
+    h('p',{class:'note info'},'The name here is only a name. Arivien reports what happens in areas: draw them on the picture of a camera under ',s.cameras.length?link('Areas','#/setup/areas/'+s.cameras[0].id):h('b',{},'Areas'),s.cameras.length?', give each one a name, and save.':' as soon as there is a camera.'),
     h('section',{class:'panel'},h('h2',{},'What kind of place is it?'),h('p',{},'You can change everything later.'),cards(s.site.industry,S.industries.map(i=>[i.id,i.name,i.hint]),v=>{
       const old=S.industries.find(i=>i.id===s.site.industry),now=S.industries.find(i=>i.id===v);
       if(!s.site.hours.length||JSON.stringify(old?.hours)===JSON.stringify(s.site.hours)){s.site.hours=[...now.hours];drawHours()}
@@ -177,7 +178,8 @@ pages['setup/areas']=async(box,id)=>{
   const keys=e=>{if(!drawing||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(e.key==='Backspace'){e.preventDefault();undo()}else if(e.key==='Enter'&&now.points.length>2){e.preventDefault();done()}else if(e.key==='Escape'){now.points=[];form();paint()}};addEventListener('keydown',keys);
   const look=async()=>{try{const d=await api('/settings/api/now/'+encodeURIComponent(c.id));here=d.seen.map(x=>({...x,for:d.at-x.from}));if(!now)seenList()}catch{}},looking=setInterval(()=>document.hidden||look(),2000);look();
   leave=()=>{live?.stop();size.disconnect();clearInterval(looking);removeEventListener('beforeunload',guard);removeEventListener('keydown',keys)};
-  const place=e=>{const r=pic.getBoundingClientRect(),f=v=>Math.min(1,Math.max(0,v));return [f((e.clientX-r.left)/r.width),f((e.clientY-r.top)/r.height)]};
+  // Feet at the lower edge of the picture belong to the area, so a corner near that edge jumps to it. render.rs does the same.
+  const place=e=>{const r=pic.getBoundingClientRect(),f=v=>Math.min(1,Math.max(0,v)),y=f((e.clientY-r.top)/r.height);return [f((e.clientX-r.left)/r.width),y>=.97?1:y]};
   const near=(q,e,far=14)=>{const r=pic.getBoundingClientRect();return Math.hypot(q[0]*r.width-(e.clientX-r.left),q[1]*r.height-(e.clientY-r.top))<far};
   const say=t=>{tip.textContent=t;tip.hidden=!t};
   const paint=()=>{if(!waiting)waiting=requestAnimationFrame(()=>{waiting=0;repaint()})};
@@ -191,7 +193,7 @@ pages['setup/areas']=async(box,id)=>{
     if(now?.points.length){
       now.points.forEach((q,i)=>{const d=svg('circle',{cx:q[0]*W,cy:q[1]*H,r:drawing&&i===0&&now.points.length>2?12:9,tabindex:drawing?null:0,role:'button','aria-label':'Corner '+(i+1),'data-i':i});dots.push(d);
         if(drawing)d.style.pointerEvents='none';
-        else{d.onpointerdown=e=>{e.preventDefault();pull(e,i)};d.ondblclick=()=>drop(i);
+        else{d.onpointerdown=e=>{e.preventDefault();pull(e,i,[e.clientX,e.clientY])};d.ondblclick=()=>drop(i);
           d.onkeydown=e=>{if(e.key==='Delete')return drop(i);const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!m)return;e.preventDefault();now.points[i]=[0,1].map(k=>Math.min(1,Math.max(0,now.points[i][k]+m[k]*.01)));dirty=true;paint()}}});
       // A handle in the middle of each side makes a new corner when it is pulled.
       if(!drawing&&now.points.length<MOST)now.points.forEach((q,i)=>{const n=now.points[(i+1)%now.points.length];if(Math.hypot((q[0]-n[0])*W,(q[1]-n[1])*H)<44)return;const d=svg('circle',{class:'half',cx:(q[0]+n[0])/2*W,cy:(q[1]+n[1])/2*H,r:6,role:'button','aria-label':'Add a corner here'});d.onpointerdown=e=>{e.preventDefault();now.points.splice(i+1,0,place(e));dirty=true;pull(e,i+1);form()};dots.unshift(d)});
@@ -203,9 +205,10 @@ pages['setup/areas']=async(box,id)=>{
     if(focus>=0)pic.querySelector(`circle[data-i="${focus}"]`)?.focus();
   }
   // The drawing is made again while a corner moves, so the whole picture follows the pointer.
-  const pull=(e,i)=>{
-    const id=e.pointerId;pic.setPointerCapture(id);
-    const move=m=>{if(m.pointerId!==id)return;now.points[i]=place(m);dirty=true;paint()},end=m=>{if(m.pointerId!==id)return;pic.removeEventListener('pointermove',move);pic.removeEventListener('pointerup',end);pic.removeEventListener('pointercancel',end)};
+  // Until it really moves it stays with the corner: a double click must reach the corner to remove it.
+  const pull=(e,i,at)=>{
+    const id=e.pointerId,hold=()=>{pic.setPointerCapture(id);at=null};if(!at)hold();
+    const move=m=>{if(m.pointerId!==id)return;if(at){if(Math.hypot(m.clientX-at[0],m.clientY-at[1])<4)return;hold()}now.points[i]=place(m);dirty=true;paint()},end=m=>{if(m.pointerId!==id)return;pic.removeEventListener('pointermove',move);pic.removeEventListener('pointerup',end);pic.removeEventListener('pointercancel',end)};
     pic.addEventListener('pointermove',move);pic.addEventListener('pointerup',end);pic.addEventListener('pointercancel',end);
   };
   const drop=i=>{if(now.points.length<4)return toast('An area needs at least three corners.');now.points.splice(i,1);dirty=true;paint();form()};

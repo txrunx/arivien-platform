@@ -91,6 +91,10 @@
         "null"
       ]
     },
+    "went_on": {
+      "description": "The same person or thing went on into another area, and this is about that one.",
+      "type": "boolean"
+    },
     "raw_payload": {
       "description": "Only on the way to the guardrails and in the raw store."
     }

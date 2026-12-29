@@ -192,6 +192,10 @@
             "string",
             "null"
           ]
+        },
+        "went_on": {
+          "description": "The same person or thing went on into another area, and this is about that one.",
+          "type": "boolean"
         }
       }
     },

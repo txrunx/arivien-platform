@@ -1,4 +1,5 @@
-# The webcam of this PC as a camera, for tests. First: python scripts/webcam.py
+# The webcam of this computer as a camera, for tests. First: python scripts/webcam.py
+# Better than the line below: the two lines COMPOSE_... in .env. Then no later command forgets it.
 #   docker compose -f docker-compose.yml -f compose.webcam.yml --profile core --profile frigate up -d
 services:
   frigate:

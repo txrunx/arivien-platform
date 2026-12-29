@@ -1,10 +1,11 @@
 //! arivien-rag: POST /query (answer with sources), POST /search (sources only), GET /health.
 //! It sees the index only: no event store, no internet.
 
-use event_store::{env, gates::Gates, now, semantics::Semantics, telemetry, web};
+use event_store::{env, env_num, gates::Gates, llm::Llm, now, semantics::Semantics, telemetry, web};
 use rag::{index::Index, text::HashEmbedder, Config, Engine, RagQuery};
 use semantic_validator::Validator;
 use serde_json::{json, Value};
+use std::time::Duration;
 
 const SERVICE: &str = "arivien-rag";
 /// The indexer looks every ten seconds. After this long it must have stopped.
@@ -28,14 +29,16 @@ fn main() {
     telemetry::zero("rag_queries_total", "route", &["structured", "graph", "summary", "document", "semantic", "refused"]);
     telemetry::zero("rag_abstain_total", "reason", &["nothing_found", "not_covered", "private", "other_site", "scope_unavailable"]);
     telemetry::serve_metrics();
-    web::serve(&address, 3, || {
+    // A model takes seconds. Enough hands stay free for the health check and the assistant.
+    let (llm, wait) = (Llm::from_env("AGENT"), Duration::from_secs_f64(env_num("RAG_MODEL_SECONDS", 25.0).clamp(1.0, 120.0)));
+    web::serve(&address, 6, || {
         let index = Index::open(env("INDEX_PATH", "/index/rag.db")).expect("index");
-        let (semantics, validator, config, gates) = (&semantics, &validator, &config, &gates);
+        let (semantics, validator, config, gates, llm) = (&semantics, &validator, &config, &gates, llm.as_ref());
         move |method: &str, path: &str, body: &str| {
             let engine = Engine { index: &index, semantics, graph: validator.graph(), config, embedder: &HashEmbedder };
             match (method, path) {
                 ("GET", "/health") => health(&engine),
-                ("POST", "/query" | "/search") => ask(&engine, gates, path == "/query", body),
+                ("POST", "/query" | "/search") => ask(&engine, gates, path == "/query", llm.map(|l| (l, wait)), body),
                 _ => (404, json!({"error": "not found"})),
             }
         }
@@ -54,7 +57,7 @@ fn health(e: &Engine) -> (u16, Value) {
     (if fresh { 200 } else { 503 }, body)
 }
 
-fn ask(e: &Engine, gates: &Gates, with_answer: bool, body: &str) -> (u16, Value) {
+fn ask(e: &Engine, gates: &Gates, with_answer: bool, llm: Option<(&Llm, Duration)>, body: &str) -> (u16, Value) {
     let q: RagQuery = match serde_json::from_str(body) {
         Ok(q) => q,
         Err(error) => return (400, json!({"error": error.to_string()})),
@@ -68,7 +71,9 @@ fn ask(e: &Engine, gates: &Gates, with_answer: bool, body: &str) -> (u16, Value)
     };
     let started = now();
     let trace = q.trace_id.clone().filter(|t| t.len() == 32).unwrap_or_else(telemetry::new_trace);
-    match e.ask(&q, started, &scope) {
+    // Only a person who asks on the page waits for a model. The assistant gets the sources alone.
+    let llm = llm.filter(|_| with_answer && serde_json::from_str::<Value>(body).is_ok_and(|v| v["write"] == true));
+    match rag::model::ask(e, llm.map(|l| l.0), &q, started, &scope, llm.map_or(Duration::ZERO, |l| l.1)) {
         Ok(a) => {
             // Several questions can belong to one event, so the time tells them apart.
             let about = [
@@ -85,7 +90,7 @@ fn ask(e: &Engine, gates: &Gates, with_answer: bool, body: &str) -> (u16, Value)
                 SERVICE,
                 "info",
                 "question",
-                json!({"route": a.route, "abstained": a.abstained, "reason": a.reason, "sources": a.citations.len(), "loops": a.budget_used.max_loops}),
+                json!({"route": a.route, "abstained": a.abstained, "reason": a.reason, "sources": a.citations.len(), "loops": a.budget_used.max_loops, "model": a.by_model.is_some()}),
             );
             let mut v = json!(a);
             if !with_answer {

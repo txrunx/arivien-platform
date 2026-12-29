@@ -18,6 +18,12 @@ fn main() {
         println!("semantics ok: {}", semantics.version());
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--test-area") {
+        // For the smoke test: an area of this site where a person needs an answer right now
+        let Some((zone, seconds)) = semantics.closed_area(now()) else { std::process::exit(1) };
+        let camera = semantics.about.areas().find(|(_, a)| a.id == zone).map_or("dock", |(c, _)| c.id.as_str());
+        return println!("{zone} {} {camera}", seconds.ceil());
+    }
     let store = Store::open(env("DB_PATH", "/data/arivien.db")).expect("event store");
     let raw = Store::open_raw(env("RAW_DB_PATH", "/raw/raw.db")).expect("raw store");
     if std::env::args().nth(1).as_deref() == Some("--quarantine") {
@@ -33,7 +39,8 @@ fn main() {
     telemetry::zero("arivien_events_total", "result", &["emitted", "insufficient_evidence", "duplicate", "not_sent", "malformed"]);
     telemetry::zero("arivien_store_errors_total", "service", &[SERVICE]);
     telemetry::serve_metrics();
-    event_store::semantics::restart_on_change(SERVICE, env("SEMANTICS_DIR", "/semantics"));
+    let dir = env("SEMANTICS_DIR", "/semantics");
+    let mut place = std::fs::canonicalize(&dir).ok();
     let mut normalizer = Normalizer::new(semantics, env_num("TRACK_TIMEOUT_S", 300.0));
     let (keep, keep_raw) = (env_num("RETAIN_DAYS", 0.0), env_num("RAW_RETAIN_DAYS", 30.0));
     let mut next_cleaning = 0.0;
@@ -87,6 +94,18 @@ fn main() {
                 Ok((events, messages)) => telemetry::log(SERVICE, "info", "old data deleted", json!({"events": events, "raw_messages": messages})),
                 Err(error) => telemetry::log(SERVICE, "error", "old data not deleted", json!({"error": error.to_string()})),
             }
+        }
+        // The settings page put other rules in place. Taken while running: a new start would forget
+        // who stands in the picture, and a new area would stay silent until somebody else comes.
+        let there = std::fs::canonicalize(&dir).ok();
+        if there.is_some() && there != place {
+            let new = Semantics::load(&dir).unwrap_or_else(|e| {
+                eprintln!("semantics: {e}");
+                std::process::exit(1)
+            });
+            telemetry::log(SERVICE, "info", "new settings", json!({"semantics": new.version(), "in_the_picture": normalizer.active()}));
+            normalizer.use_rules(new);
+            place = there;
         }
         normalizer.tick(now()).iter().for_each(&publish);
     }

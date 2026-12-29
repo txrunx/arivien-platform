@@ -107,6 +107,7 @@ impl Site {
                 duration_s: row["duration_s"].as_f64().unwrap_or_default(),
                 semantics_version: String::new(),
                 redacted_snapshot_ref: None,
+                went_on: false,
                 raw_payload: Some(json!({"after": {"sub_label": "Asha", "plate": "KA01"}})),
             };
             let passed = !row["alert"].is_null();

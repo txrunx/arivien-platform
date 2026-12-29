@@ -66,3 +66,4 @@ if [ $new = 1 ] && [ -n "$(docker compose --profile core ps -q mosquitto 2>/dev/
 if [ $renewed = 1 ] && [ -n "$(docker compose --profile core ps -q caddy 2>/dev/null)" ]; then docker compose --profile core restart caddy mosquitto; fi
 [ -e .env ] || cp .env.example .env
 echo "Secrets are ready. Sign in at https://localhost:8443 as admin. The first password is in secrets/caddy_admin."
+echo "It counts until admin chooses another one. Forgotten? sh scripts/add-user.sh admin admin"

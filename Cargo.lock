@@ -286,6 +286,7 @@ version = "0.7.0"
 dependencies = [
  "event-store",
  "serde_json",
+ "tempfile",
  "uuid",
 ]
 

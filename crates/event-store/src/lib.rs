@@ -2,6 +2,7 @@
 //! `NormalizedEvent` is the single model behind the camera pipeline; nothing
 //! downstream of the normalizer ever sees a Frigate message.
 
+pub mod about;
 pub mod bus;
 pub mod cloud_gate;
 pub mod gates;
@@ -101,15 +102,22 @@ pub struct NormalizedEvent {
     /// Always None here: the picture is blurred only when the agent asks for it, by
     /// arivien-redactor. The alert then names it in `picture`.
     pub redacted_snapshot_ref: Option<String>,
+    /// The same person or thing went on into another area, and this is about that one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
     /// Only on arivien/events/normalized and in the raw store. See `redacted`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_payload: Option<Value>,
 }
 
 impl NormalizedEvent {
-    /// One Frigate object can become several events, at most one of each type.
+    /// One Frigate object can become several events, at most one of each type in each area.
     pub fn key(&self) -> String {
-        format!("{}:{}", self.event_id, self.event_type.name())
+        let first = format!("{}:{}", self.event_id, self.event_type.name());
+        match &self.zone {
+            Some(zone) if self.went_on => format!("{first}@{zone}"),
+            _ => first,
+        }
     }
 
     /// Layer 2: what may go past the guardrails. Raw messages can hold names,
@@ -624,6 +632,7 @@ mod tests {
             duration_s: 6.0,
             semantics_version: "v1".into(),
             redacted_snapshot_ref: None,
+            went_on: false,
             raw_payload: Some(serde_json::json!({"after": {"sub_label": "Asha"}})),
         }
     }

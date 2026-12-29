@@ -118,6 +118,24 @@ impl Door {
         Ok(door)
     }
 
+    /// The file with the first password was made anew while the users stayed in their volume.
+    /// As long as admin never chose a password, the one in the file is the right one. True when
+    /// it was taken.
+    pub fn follow_first_password(&self, first_password: &str) -> Result<bool, String> {
+        let old = self.lock().users.get("admin").filter(|u| u.first_password).map(|u| u.hash.clone());
+        if first_password.is_empty() || old.is_none_or(|old| right(&old, first_password)) {
+            return Ok(false);
+        }
+        let new = hash(first_password);
+        {
+            let mut i = self.lock();
+            i.users.entry("admin".into()).and_modify(|u| u.hash = new);
+            i.sessions.retain(|_, s| s.name != "admin");
+        }
+        self.save_sessions();
+        self.save_users().map(|()| true)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inside> {
         self.inside.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -349,5 +367,27 @@ mod tests {
         assert!(door.set_user("admin", None, Some(Role::Viewer)).is_err());
         assert!(door.set_user("x y", Some("long-enough"), None).is_err());
         assert!(door.set_user("ravi", Some("short"), None).is_err());
+    }
+
+    #[test]
+    fn a_new_first_password_counts_until_somebody_chose_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let (cookie, _) = door.sign_in("a", "admin", FIRST, true).unwrap().unwrap();
+        // The same file, or an empty one, changes nothing.
+        assert_eq!((door.follow_first_password(FIRST), door.follow_first_password("")), (Ok(false), Ok(false)));
+        assert!(door.by_cookie(&cookie).is_some());
+        // The secrets were made anew, the users stayed.
+        let again = Door::open(dir.path(), "a-new-first-password").unwrap();
+        assert_eq!(again.follow_first_password("a-new-first-password"), Ok(true));
+        assert_eq!(again.sign_in("a", "admin", FIRST, false), Ok(None), "the old one is over");
+        assert!(again.sign_in("a", "admin", "a-new-first-password", false).unwrap().is_some());
+        assert!(again.by_cookie(&cookie).is_none(), "who came in with the old one must sign in again");
+        // A password of one's own is never replaced by the file.
+        again.set_user("admin", Some("chosen-by-asha"), None).unwrap();
+        let later = Door::open(dir.path(), "a-third-password").unwrap();
+        assert_eq!(later.follow_first_password("a-third-password"), Ok(false));
+        assert!(later.sign_in("a", "admin", "chosen-by-asha", false).unwrap().is_some());
+        assert_eq!(later.sign_in("a", "admin", "a-third-password", false), Ok(None));
     }
 }

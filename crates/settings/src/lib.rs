@@ -206,6 +206,9 @@ impl App {
         tell: Box<Tell>,
     ) -> Result<Self, String> {
         let door = Door::open(&places.own, first_password)?;
+        if door.follow_first_password(first_password)? {
+            event_store::telemetry::log("arivien-settings", "info", "first password taken from its file again", json!({"name": "admin"}));
+        }
         let kept = match fs::read_to_string(places.own.join("settings.json")) {
             Ok(text) => {
                 let v: Value = serde_json::from_str(&text).map_err(|e| format!("settings.json: {e}"))?;

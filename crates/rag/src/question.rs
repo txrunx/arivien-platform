@@ -32,6 +32,8 @@ pub struct Question {
     pub count: bool,
     /// "Right now": the last minutes, and a hint to the live picture
     pub now: bool,
+    /// Asks for the cameras and areas themselves
+    pub setup: bool,
     /// Asks for what led to no alert
     pub quiet: bool,
     /// How an event was answered, as its text says it
@@ -240,7 +242,7 @@ impl Question {
         let mut q = Question { words: w.all.clone(), ..Default::default() };
         let any = |w: &Words, list: &[String]| list.iter().any(|p| w.find(p).is_some());
         q.private = any(&w, &c.words.private);
-        let (document, summary) = (any(&w, &c.words.document), any(&w, &c.words.summary));
+        let (document, summary, setup) = (any(&w, &c.words.document), any(&w, &c.words.summary), any(&w, &c.words.setup));
         q.count = COUNT.iter().any(|p| w.take(p).is_some());
         q.quiet = QUIET.iter().any(|p| w.take(p).is_some());
         q.answered = ANSWERED.iter().find(|(p, _)| w.take(p).is_some()).map(|(_, state)| *state);
@@ -274,7 +276,12 @@ impl Question {
 
         for camera in cameras {
             let name = plain(&camera.replace('_', " "));
-            if w.take(&format!("camera {name}")).or_else(|| w.take(&format!("{name} camera"))).is_some() {
+            // The name that people gave it. Alone it counts too, when no area has the same.
+            let called = plain(s.about.cameras.iter().find(|c| c.id == *camera).map_or("", |c| c.name.as_str()));
+            let mut named = [&name, &called].into_iter().filter(|n| !n.is_empty()).flat_map(|n| [format!("camera {n}"), format!("{n} camera")]);
+            let area = s.about.areas().any(|(_, a)| plain(&a.name) == called) || s.zones().any(|(z, _)| z.replace('_', " ") == called);
+            let alone = |w: &mut Words| (!called.is_empty() && !area && s.glossary.resolve(&called).is_none()).then(|| w.take(&called)).flatten();
+            if named.find_map(|n| w.take(&n)).or_else(|| alone(&mut w)).is_some() {
                 q.cameras.get_or_insert_default().insert(camera.clone());
             }
         }
@@ -286,6 +293,14 @@ impl Question {
                 .take(&format!("{name} zone"))
                 .or_else(|| w.take(&format!("{name} area")))
                 .or_else(|| s.glossary.resolve(&name).is_none().then(|| w.take(&name)).flatten());
+            // People may have given it another name later.
+            let called = plain(s.about.areas().find(|(_, a)| a.id == zone).map_or("", |(_, a)| a.name.as_str()));
+            let hit = hit.or_else(|| {
+                let alone = |w: &mut Words| s.glossary.resolve(&called).is_none().then(|| w.take(&called)).flatten();
+                (!called.is_empty() && called != name)
+                    .then(|| w.take(&format!("{called} zone")).or_else(|| w.take(&format!("{called} area"))).or_else(|| alone(&mut w)))
+                    .flatten()
+            });
             if hit.is_some() {
                 zones.insert(zone.into());
             }
@@ -333,9 +348,13 @@ impl Question {
         }
 
         let narrow = q.zones.is_some() || q.cameras.is_some() || q.event_types.is_some() || !q.labels.is_empty() || q.answered.is_some() || q.quiet;
+        // "Which cameras saw a truck" asks for events, "which cameras look for trucks" does not.
+        let looks = q.words.iter().any(|w| ["look", "looks", "watch", "watches"].contains(&w.as_str()));
+        let events = q.range.is_some() || q.clock.is_some() || q.answered.is_some() || q.quiet || !looks && (q.event_types.is_some() || !q.labels.is_empty());
+        q.setup = setup && !events && !document && !s.about.is_empty();
         q.route = if !c.flags.routing {
             Route::Semantic
-        } else if document {
+        } else if document || q.setup {
             Route::Document
         } else if nearby && q.zones.is_some() {
             Route::Graph

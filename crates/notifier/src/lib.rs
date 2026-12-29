@@ -57,7 +57,24 @@ pub struct Message {
 }
 
 /// `details`: the names for area and camera, or None when they stay in the building.
-pub fn message(topic: &str, alert: &Value, details: Option<&Names>, now: f64) -> Message {
+/// The summary is free text, perhaps by a language model, and a phone message leaves the site.
+const LONGEST_SUMMARY: usize = 240;
+
+fn summary(alert: &Value) -> String {
+    // "[event 1766400000.1-abc]" is for the screen, not for a phone.
+    let parts = alert["summary"].as_str().unwrap_or_default().split('[').map(|p| p.split_once(']').map_or(p, |(_, after)| after));
+    let text = parts.flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+    let cut: String = text.chars().take(LONGEST_SUMMARY).collect();
+    if cut.len() < text.len() {
+        format!("{cut}...")
+    } else {
+        cut
+    }
+}
+
+/// `details`: the place too. `with_summary`: also what the assistant wrote, and only together
+/// with the place.
+pub fn message(topic: &str, alert: &Value, details: Option<&Names>, with_summary: bool, now: f64) -> Message {
     // When the gate refuses, the phone still rings, but without any content.
     let safe = cloud_gate::classify(alert).unwrap_or(Value::Null);
     let urgent = safe["requires_human_approval"].as_bool().unwrap_or(true);
@@ -66,6 +83,11 @@ pub fn message(topic: &str, alert: &Value, details: Option<&Names>, now: f64) ->
         let place = |k: &str| alert[k].as_str().map(|s| names.get(s).cloned().unwrap_or_else(|| s.replace('_', " ")));
         let parts = [place("zone"), place("camera").map(|c| format!("camera {c}")), alert["duration_s"].as_f64().map(|s| format!("{s:.0} seconds"))];
         text = parts.into_iter().flatten().collect::<Vec<_>>().join(", ") + ". ";
+        let said = if with_summary { summary(alert) } else { String::new() };
+        if !said.is_empty() {
+            text += said.trim_end_matches('.');
+            text += ". ";
+        }
     }
     text += if urgent { "Please decide in Arivien." } else { "For your information." };
     let minutes = (now - safe["created_at"].as_f64().unwrap_or(now)) / 60.0;
@@ -203,11 +225,11 @@ mod tests {
 
     #[test]
     fn names_of_places_stay_home_unless_asked_for() {
-        let m = message(TOPIC_PENDING, &alert(), None, 1000.0);
+        let m = message(TOPIC_PENDING, &alert(), None, false, 1000.0);
         assert_eq!((m.title.as_str(), m.text.as_str()), ("Person in a closed area", "Please decide in Arivien."));
-        assert_eq!(message(TOPIC_PENDING, &alert(), Some(&Names::new()), 1000.0).text, "cold room, camera ward 3, 6 seconds. Please decide in Arivien.");
+        assert_eq!(message(TOPIC_PENDING, &alert(), Some(&Names::new()), false, 1000.0).text, "cold room, camera ward 3, 6 seconds. Please decide in Arivien.");
         let names = [("cold_room".to_string(), "Cold room 2".to_string())].into();
-        assert!(message(TOPIC_PENDING, &alert(), Some(&names), 1000.0).text.starts_with("Cold room 2, camera ward 3"));
+        assert!(message(TOPIC_PENDING, &alert(), Some(&names), false, 1000.0).text.starts_with("Cold room 2, camera ward 3"));
     }
 
     #[test]
@@ -215,19 +237,19 @@ mod tests {
         let mut a = alert();
         a["raw_payload"] = json!({"after": {"sub_label": "Asha"}});
         assert_eq!(
-            message(TOPIC_PENDING, &a, Some(&Names::new()), 1000.0),
+            message(TOPIC_PENDING, &a, Some(&Names::new()), false, 1000.0),
             Message { title: "New alert".into(), text: "Please decide in Arivien.".into(), urgent: true }
         );
     }
 
     #[test]
     fn a_late_message_says_so() {
-        assert!(message(TOPIC_PENDING, &alert(), None, 1600.0).text.contains("10 minutes ago"));
+        assert!(message(TOPIC_PENDING, &alert(), None, false, 1600.0).text.contains("10 minutes ago"));
     }
 
     #[test]
     fn a_reminder_is_recognisable() {
-        assert_eq!(message(TOPIC_REMINDER, &alert(), None, 1600.0).title, "Still waiting: Person in a closed area");
+        assert_eq!(message(TOPIC_REMINDER, &alert(), None, false, 1600.0).title, "Still waiting: Person in a closed area");
     }
 
     /// Answers one request and gives back what it got. The request ends with `end`.
@@ -264,14 +286,14 @@ mod tests {
             ("403 Forbidden", "", "press Start"),
         ] {
             let (address, _got) = server_until(status, body, "}");
-            let said = telegram(address, "5").send(&message(TOPIC_PENDING, &alert(), None, 1000.0), "", None).unwrap_err();
+            let said = telegram(address, "5").send(&message(TOPIC_PENDING, &alert(), None, false, 1000.0), "", None).unwrap_err();
             assert!(said.contains(word) && !said.contains("secret"), "{said}");
         }
     }
 
     #[test]
     fn the_blurred_picture_goes_along_when_wanted() {
-        let m = message(TOPIC_PENDING, &alert(), None, 1000.0);
+        let m = message(TOPIC_PENDING, &alert(), None, false, 1000.0);
         let (address, got) = server_until("200 OK", "", "JPEG");
         ntfy(address).send(&m, "https://box:8443", Some(b"JPEG")).unwrap();
         let got = got.join().unwrap();
@@ -298,7 +320,7 @@ mod tests {
     #[test]
     fn ntfy_gets_the_message_with_its_link() {
         let (address, got) = server("200 OK");
-        ntfy(address).send(&message(TOPIC_PENDING, &alert(), None, 1000.0), "https://box:8443", None).unwrap();
+        ntfy(address).send(&message(TOPIC_PENDING, &alert(), None, false, 1000.0), "https://box:8443", None).unwrap();
         let got = got.join().unwrap();
         assert!(got.contains("\"topic\":\"secret-topic\"") && got.contains("\"click\":\"https://box:8443\"") && got.contains("\"priority\":5"), "{got}");
     }
@@ -306,13 +328,44 @@ mod tests {
     #[test]
     fn a_refusal_is_reported_without_secrets() {
         let (address, _got) = server("403 Forbidden");
-        let said = ntfy(address).send(&message(TOPIC_PENDING, &alert(), None, 1000.0), "", None).unwrap_err();
+        let said = ntfy(address).send(&message(TOPIC_PENDING, &alert(), None, false, 1000.0), "", None).unwrap_err();
         assert!(said.starts_with("ntfy refuses") && !said.contains("secret-topic"), "{said}");
     }
 
     #[test]
     fn without_a_phone_nothing_is_sent() {
         assert!(!Phone::default().connected());
-        assert!(Phone::default().send(&message(TOPIC_PENDING, &alert(), None, 1000.0), "", None).is_err());
+        assert!(Phone::default().send(&message(TOPIC_PENDING, &alert(), None, false, 1000.0), "", None).is_err());
+    }
+
+    #[test]
+    fn the_summary_is_sent_only_when_it_is_wanted_together_with_the_place() {
+        let mut a = alert();
+        a["summary"] = json!("unauthorized presence: person in cold room, 2 earlier in 24 hours [event 1766400000.1-abc]");
+        let text = |a: &Value, details, wanted| message(TOPIC_PENDING, a, details, wanted, 1000.0).text;
+        let names = Names::new();
+        assert!(text(&a, Some(&names), true).contains("6 seconds. unauthorized presence: person in cold room, 2 earlier in 24 hours. Please decide"));
+        for (details, wanted) in [(None, true), (None, false), (Some(&names), false)] {
+            assert!(!text(&a, details, wanted).contains("earlier"), "{details:?} {wanted}");
+        }
+        assert!(!text(&a, Some(&names), true).contains("abc"));
+        // An alert that the gate refuses is sent without any content.
+        a["raw_payload"] = json!({"after": {}});
+        assert_eq!(text(&a, Some(&names), true), "Please decide in Arivien.");
+    }
+
+    #[test]
+    fn a_missing_or_endless_summary_does_no_harm() {
+        let names = Names::new();
+        let with = |s: Value| {
+            let mut a = alert();
+            a["summary"] = s;
+            message(TOPIC_PENDING, &a, Some(&names), true, 1000.0).text
+        };
+        for odd in [Value::Null, json!(""), json!(7), json!("[event 1]")] {
+            assert_eq!(with(odd), "cold room, camera ward 3, 6 seconds. Please decide in Arivien.");
+        }
+        assert!(with(json!("\u{e4}".repeat(5000))).chars().count() < 340);
+        assert!(with(json!("an open [ bracket ]] stays harmless")).contains("harmless"));
     }
 }

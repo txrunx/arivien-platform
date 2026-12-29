@@ -1,6 +1,7 @@
 //! From the settings of the customer to the files that the services read.
 
-use crate::model::{Area, Camera, Kind, Settings, Site, Watch, When};
+use crate::model::{surface, Area, Camera, Kind, Settings, Site, Watch, When};
+use event_store::about::{self, About};
 use event_store::semantics::Semantics;
 use semantic_validator::Validator;
 use serde_json::{json, Map, Value};
@@ -56,7 +57,7 @@ pub fn semantics(s: &Settings, base: &Path, policies: &Path, to: &Path, revision
         let times: Map<_, _> = events.iter().copied().chain(entered.into_iter().flatten()).map(|e| (e.to_string(), json!(a.seconds))).collect();
         list.insert(
             a.id.clone(),
-            json!({"class": class, "open": open, "min_duration_s": times, "alert": a.kind != Kind::Counted, "size": crate::model::surface(&a.points), "also": a.also}),
+            json!({"class": class, "open": open, "min_duration_s": times, "alert": a.kind != Kind::Counted, "size": surface(&a.points), "also": a.also}),
         );
     }
     zones["version"] = stamp(&zones);
@@ -84,10 +85,52 @@ pub fn semantics(s: &Settings, base: &Path, policies: &Path, to: &Path, revision
     let site = zones["site"].as_str().unwrap_or("main");
     let kg = graph(s, site, revision);
     write("kg.rdf.ttl", kg)?;
+    write("about.yaml", serde_json::to_string(&about(s)).expect("plain data"))?;
     let _ = fs::remove_file(to.join("kg.inferred.ttl"));
     Semantics::load(to)?;
     let v = Validator::load(to, policies)?;
     write("kg.inferred.ttl", v.inferred_file())
+}
+
+/// The same settings in words, so that questions about cameras and areas have an answer.
+fn about(s: &Settings) -> About {
+    let camera = |c: &Camera| about::Camera {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        on: c.enabled,
+        records: c.record && s.keep.video_days > 0,
+        looks_for: c.watch.iter().map(|w| ["people", "vehicles", "animals"][*w as usize].to_string()).chain(c.things.iter().cloned()).collect(),
+        areas: c.areas.iter().map(area).collect(),
+    };
+    fn area(a: &Area) -> about::Area {
+        about::Area {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            rule: match a.kind {
+                Kind::Closed => "Nobody may be here: an alert",
+                Kind::Valuable => "A long stay at valuable goods is an alert",
+                Kind::Waiting => "A long stay is an alert",
+                Kind::Loading => "A vehicle that waits long is an alert",
+                Kind::Watched => "Everybody who comes in is reported",
+                Kind::Counted => "Who comes in is only counted, without an alert",
+            }
+            .into(),
+            applies: String::new(),
+            seconds: a.seconds,
+            also: a.also.iter().map(|a| ["vehicles", "animals", "things"][*a as usize].to_string()).collect(),
+        }
+    }
+    let mut out =
+        About { place: s.site.name.clone(), hours: s.site.hours.clone(), closed_on: s.site.closed_on.clone(), cameras: s.cameras.iter().map(camera).collect() };
+    for (a, drawn) in out.cameras.iter_mut().flat_map(|c| &mut c.areas).zip(s.cameras.iter().flat_map(|c| &c.areas)) {
+        let open = match drawn.hours {
+            When::Always => &[][..],
+            When::Site => &s.site.hours,
+            When::Own => &drawn.open,
+        };
+        a.applies = if open.is_empty() { "always".into() } else { format!("outside {}", open.join(", ")) };
+    }
+    out
 }
 
 fn graph(s: &Settings, site: &str, revision: u64) -> String {
@@ -137,7 +180,7 @@ pub fn frigate(s: &Settings, base: &Path) -> Result<String, String> {
         "alerts": {"retain": {"days": days}}, "detections": {"retain": {"days": days}}});
     f["snapshots"] = json!({"enabled": true, "retain": {"default": s.keep.picture_days}});
     let streams: Map<_, _> = s.cameras.iter().filter(|c| c.enabled).flat_map(streams).collect();
-    f["go2rtc"] = json!({"streams": streams, "ffmpeg": {"pictures": PICTURES}});
+    f["go2rtc"] = json!({ "streams": streams });
     f["cameras"] = s.cameras.iter().map(|c| (c.id.clone(), camera(c, days > 0))).collect::<Map<_, _>>().into();
     Ok(format!("{FIRST_LINE}{f}"))
 }
@@ -147,8 +190,10 @@ const FIRST_LINE: &str = "# Made by the settings page. Changes in this file are 
 
 /// The end of the name of the big stream. Names of cameras never have two of these.
 pub const LARGE: &str = "--large";
-/// Single pictures carry no time. Without this the video runs at a wrong speed.
-const PICTURES: &str = "-fflags nobuffer -flags low_delay -use_wallclock_as_timestamps 1 -i {input}";
+/// Single pictures carry no time. This takes the time from the clock of the computer; without
+/// it the video runs at a wrong speed. Frigate 0.18.4 refuses templates of our own over its
+/// API (`go2rtc.ffmpeg.*`, `#input=`), and `async` is one of the words that it allows.
+const PICTURES: &str = "#async#video=h264";
 
 /// No browser plays a recording made of single pictures, so this computer makes video of them.
 /// A key picture every two seconds, for pieces of ten seconds and quick jumps.
@@ -163,7 +208,7 @@ fn single_pictures(address: &str) -> bool {
 /// does not know the format of the camera gets the second source, made by this computer.
 fn streams(c: &Camera) -> Vec<(String, Value)> {
     let own = if c.small.is_empty() { &c.address } else { &c.small };
-    let first = if single_pictures(own) { format!("ffmpeg:{}#input=pictures#video=h264", c.stream(true)) } else { c.stream(true) };
+    let first = if single_pictures(own) { format!("ffmpeg:{}{PICTURES}", c.stream(true)) } else { c.stream(true) };
     let mut out = vec![(c.id.clone(), json!([first, format!("ffmpeg:{}#video=h264", c.id)]))];
     if !c.small.is_empty() && !single_pictures(&c.address) {
         out.push((format!("{}{LARGE}", c.id), json!([c.stream(false)])));
@@ -218,8 +263,15 @@ fn camera(c: &Camera, record: bool) -> Value {
         "objects": {"track": labels(&c.watch).into_iter().chain(c.things.iter().map(String::as_str)).collect::<Vec<_>>()}, "zones": zones})
 }
 
+/// A person whose legs are cut off by the picture has the feet at 0.998 or so. Nobody draws to
+/// the last line by hand, so a corner this near to the lower edge means the edge.
+const LOWER_EDGE: f64 = 0.97;
+
 fn corners(a: &Area) -> String {
-    a.points.iter().flatten().map(f64::to_string).collect::<Vec<_>>().join(",")
+    let down: Vec<[f64; 2]> = a.points.iter().map(|&[x, y]| [x, if y >= LOWER_EDGE { 1.0 } else { y }]).collect();
+    // A flat strip along the edge would lose its height: that one stays as it is drawn.
+    let points = if surface(&down) < surface(&a.points) { &a.points } else { &down };
+    points.iter().flatten().map(f64::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// A site that was set up with files until now: its cameras and areas, for the screen.
@@ -339,7 +391,7 @@ mod tests {
         let live = &f["go2rtc"]["streams"];
         assert_eq!(live["back_door"][0], "rtsp://admin:p%40ss%7B1@192.168.1.20:554/Streaming/Channels/102");
         assert_eq!(live["back_door--large"], json!(["rtsp://admin:p%40ss%7B1@192.168.1.20:554/Streaming/Channels/101"]));
-        assert_eq!(live["camera_2"][0], "ffmpeg:http://192.168.1.30/video#input=pictures#video=h264");
+        assert_eq!(live["camera_2"][0], "ffmpeg:http://192.168.1.30/video#async#video=h264");
         assert_eq!((detect_size([3840, 2160]), detect_size([640, 480]), detect_size([1080, 1920])), ([1280, 720], [640, 480], [720, 1280]));
     }
 
@@ -395,5 +447,49 @@ mod tests {
         assert_eq!((a.id.as_str(), a.name.as_str(), a.kind, a.points.len(), a.seconds), ("after_hours", "After hours", Kind::Closed, 4, 5.0));
         // The example camera is switched off, so a new site starts empty.
         assert!(import(&root().join("semantics"), &root().join("configs/frigate/config.yml")).unwrap().cameras.is_empty());
+    }
+
+    /// The list of Frigate 0.18.4, in config/camera/ffmpeg safety: other words are refused over its API.
+    #[test]
+    fn frigate_accepts_the_streams_over_its_api() {
+        let allowed = ["video", "audio", "hardware", "width", "height", "rotate", "bitrate", "timeout", "async"];
+        let f: Value = serde_yaml::from_str(&frigate(&example(), &root().join("configs/frigate/config.yml")).unwrap()).unwrap();
+        assert_eq!(f["go2rtc"].as_object().unwrap().keys().collect::<Vec<_>>(), ["streams"], "no templates of our own");
+        let sources: Vec<String> =
+            f["go2rtc"]["streams"].as_object().unwrap().values().flat_map(|s| s.as_array().unwrap()).map(|s| s.as_str().unwrap().into()).collect();
+        assert!(sources.len() > 3);
+        for s in sources.iter().filter(|s| s.starts_with("ffmpeg:")) {
+            assert!(s.split('#').skip(1).all(|p| allowed.contains(&p.split('=').next().unwrap())), "{s}");
+        }
+        assert!(!sources.iter().any(|s| s.starts_with("exec:") || s.starts_with("echo:") || s.contains("#input=")));
+    }
+
+    #[test]
+    fn a_corner_near_the_lower_edge_means_the_edge() {
+        let area = |points: &[[f64; 2]]| {
+            let mut a = example().cameras[0].areas[0].clone();
+            a.points = points.to_vec();
+            corners(&a)
+        };
+        assert_eq!(area(&[[0.1, 0.5], [0.9, 0.5], [0.9, 0.985], [0.1, 0.971]]), "0.1,0.5,0.9,0.5,0.9,1,0.1,1");
+        assert_eq!(area(&[[0.1, 0.5], [0.9, 0.5], [0.9, 0.96], [0.1, 0.9]]), "0.1,0.5,0.9,0.5,0.9,0.96,0.1,0.9", "well above the edge it stays");
+        assert_eq!(area(&[[0.0, 0.01], [0.99, 0.01], [0.99, 0.5]]), "0,0.01,0.99,0.01,0.99,0.5", "the other edges stay");
+        let flat = "0,0.975,1,0.975,1,0.99,0,0.99";
+        assert_eq!(area(&[[0.0, 0.975], [1.0, 0.975], [1.0, 0.99], [0.0, 0.99]]), flat, "a flat strip keeps its height");
+    }
+
+    #[test]
+    fn the_page_ask_learns_names_and_rules_but_no_address() {
+        let mut s = example();
+        s.cameras[0].name = "Back entrance".into();
+        let dir = rendered(&s);
+        let text = std::fs::read_to_string(dir.path().join("about.yaml")).unwrap();
+        for private in ["192.168", "rtsp", "p@ss", "p%40ss", "admin", "password"] {
+            assert!(!text.contains(private), "{private} in {text}");
+        }
+        let about = Semantics::load(dir.path()).unwrap().about;
+        assert_eq!((about.name("back_door"), about.name("nothing")), (Some("Back entrance"), None));
+        let staff = about.areas().find(|(_, a)| a.id == "staff_only").unwrap().1;
+        assert!(staff.rule.contains("Nobody") && staff.applies.starts_with("outside ") && staff.seconds == 8.0, "{staff:?}");
     }
 }

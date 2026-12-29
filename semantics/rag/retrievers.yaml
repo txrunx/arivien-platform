@@ -25,8 +25,10 @@ flags:
   token_level: false
 
 words:                        # they choose the way
-  document: [policy, policies, rule, rules, procedure, procedures, allowed, permitted, document, documents, handbook, contact, "opening hours", "closing time", holiday, holidays, keyholder, "what should", "how do", "who may", "who can", "may i", "phone number"]
+  document: [policy, policies, rule, rules, procedure, procedures, allowed, permitted, document, documents, handbook, contact, "opening hours", "closing time", holiday, holidays, keyholder, "what should", "how do", "who may", "who can", "when may", "when can", "may i", "phone number"]
   summary: [summary, summarize, summarise, overview, recap, "what happened", "anything happen", "anything happened", "what went on"]
+  # About the cameras and areas themselves, answered from the settings page
+  setup: ["which cameras", "what cameras", "how many cameras", "list cameras", "list the cameras", "list all cameras", "which areas", "what areas", "how many areas", "list areas", "list the areas", "list all areas", "which zones", "what zones", "look for", "looks for", "watch for", "watches for", "switched on", "switched off", "record video", "records video", "recording"]
   nearby: ["next to", near, nearby, beside, "close to", adjacent]
   # Arivien does not know these things and must not pretend to.
   private: [name, names, named, face, faces, plate, plates, identity, raw, payload, snapshot, password]

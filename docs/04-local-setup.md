@@ -85,16 +85,30 @@ hardware:
 
 The cameras in this file count only until somebody saves on the settings page.
 
-### Test with the webcam of a Windows PC
+### Test with the webcam of this computer
 
-For a first look without a network camera. It needs Docker in WSL, and on Windows Python with
-`pip install opencv-python`.
+For a first look without a network camera. It works on Linux, and on Windows with Docker in WSL. It
+needs Python with `pip install opencv-python` (Debian and Ubuntu: `apt install python3-opencv`).
 
 ```bash
-python scripts/webcam.py --check      # Windows: does the camera work? Nothing is stored
-python scripts/webcam.py              # Windows: leave this window open
-# in WSL:
-docker compose -f docker-compose.yml -f compose.webcam.yml --profile core --profile frigate up -d
+python scripts/webcam.py --check      # does the camera work? Nothing is stored
+python scripts/webcam.py              # leave this window open
+```
+
+On Windows run both with the Python of Windows, not in WSL. Another camera: `--camera 1` or
+`--camera /dev/video2`. On Linux with a firewall, let containers reach this computer on port 8090:
+`sudo ufw allow in on docker0 to any port 8090` (a bridge of Compose has another name, see `ip link`).
+
+Then write these two lines into `.env` (they are in `.env.example`) and start as always. Without them
+the next plain `docker compose up -d` starts Frigate again without the webcam.
+
+```bash
+COMPOSE_FILE=docker-compose.yml:compose.webcam.yml
+COMPOSE_PROFILES=core,frigate
+```
+
+```bash
+docker compose up -d
 ```
 
 The whole picture is the zone `after_hours`: a person who stays 5 seconds leads to an alert. Dogs,
@@ -289,6 +303,8 @@ docker cp "$(docker compose --profile core ps -q arivien-store)":/backup ./backu
 | No alert, decision is `hold` | Zone unknown, no score, broken file, full disk | Query below |
 | No event at all | Camera off, or no area drawn | Pages Cameras and Areas |
 | Nobody can sign in | Password forgotten | `make user LOGIN=admin ROLE=admin` |
+| `no such service: notifier`, or no output | Our services are called `arivien-...` | `make logs S=notifier` |
+| Sign-in fails after `secrets/` was made anew | The users live in a volume | Until admin chooses a password, `secrets/caddy_admin` counts again after `docker compose --profile core restart arivien-settings`. Later: `sh scripts/add-user.sh admin admin` |
 | 502 everywhere | `arivien-settings` is down, so nobody is let in | `docker compose --profile core logs arivien-settings` |
 | "Phone messages do not arrive" on the screen | Internet, topic or token | Page Phone alerts, "Send a test" |
 | 502 in the browser | `obs` or `frigate` is not running | `make up-full` |
@@ -311,7 +327,7 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `secrets` | Makes missing passwords, certificate and `.env` |
 | `up-core`, `up-full` | Builds and starts |
 | `down` | Stops everything. Data stays |
-| `logs` | Follows all logs |
+| `logs` | Follows all logs. `make logs S=notifier` shows one service, the short name is enough |
 | `health` | Waits up to 90 s until all are healthy |
 | `smoke`, `acceptance` | Tests on the running stack |
 | `test`, `test-golden` | Rust tests. Without `cargo` they run in a container |

@@ -281,6 +281,7 @@ mod tests {
                 duration_s: 6.0,
                 semantics_version: String::new(),
                 redacted_snapshot_ref: None,
+                went_on: false,
                 raw_payload: None,
             };
             let alert =

@@ -283,6 +283,7 @@ services:
       MQTT_PASSWORD_FILE: /run/secrets/mqtt_notifier
       PHONE_FOR: ${PHONE_FOR:-pending}
       PHONE_DETAILS: ${PHONE_DETAILS:-off}
+      PHONE_SUMMARY: ${PHONE_SUMMARY:-off}
       ARIVIEN_URL: ${ARIVIEN_URL:-}
     secrets: [mqtt_notifier, phone]
 

@@ -187,7 +187,7 @@ const nothing={waiting:['Nothing needs you','New alerts appear here by themselve
 const where=a=>[areaName(a.zone),cameraName(a.camera)].filter(Boolean).join(', ');
 const eventId=a=>a.alert_id.split(':')[0];
 const thumb=a=>{const t=h('div',{class:'thumb'});if(a.picture)t.append(h('img',{loading:'lazy',alt:'',src:'/camera/blurred/'+encodeURIComponent(eventId(a)),onerror:e=>e.target.replaceWith(icon('live'))}));else t.append(icon('live'));return t};
-const item=(x,href,on)=>h('a',{class:'item',href,'aria-current':on&&'true'},thumb(x.alert),h('div',{},h('b',{},x.title),h('small',{},where(x.alert)),h('small',{},clock(x.alert.started_at||x.alert.created_at)+', '+ago(x.alert.created_at),x.answer?', '+(x.answer.verdict==='approved'?'real':'false alarm'):'')));
+const item=(x,href,on)=>h('a',{class:'item',href,'aria-current':on&&'true'},thumb(x.alert),h('div',{},h('b',{},x.title),h('small',{},where(x.alert)),h('small',{},clock(x.alert.started_at||x.alert.created_at)+', '+ago(x.alert.created_at),x.answer?', '+(x.answer.verdict==='approved'?'real':'false alarm'):'',x.ticket?', ticket '+x.ticket.id+(x.ticket.open?' open':' closed'):'')));
 function facts(rows){return h('dl',{class:'facts'},rows.filter(r=>r[1]).flatMap(([k,v])=>[h('dt',{},k),h('dd',{},v)]))}
 const last=s=>s?plain(String(s).split(/[#/]/).pop()):'';
 function shot(a){
@@ -201,13 +201,20 @@ function shot(a){
   const film=()=>{const v=h('video',{controls:true,autoplay:true,playsinline:true,src:'/camera/video/'+id});v.onerror=()=>{show(false);toast('There is no video of this moment.')};row.replaceChildren(h('button',{type:'button',class:'btn',onclick:()=>show(false)},'Back to the picture'));box.replaceChildren(v,row)};
   if(!a.picture)return '';show(false);return box;
 }
+// What the assistant wrote. The names of the settings page instead of ids, and no event number.
+function summaryOf(a){
+  let t=String(a.summary||'').replace(/\s*\[(event|clip|doc|summary)\b[^\]]*\]/g,'').trim();
+  if(a.camera)t=t.replace('camera '+a.camera,'camera '+cameraName(a.camera));
+  if(a.zone)t=t.replace('in '+plain(a.zone)+' on','in '+areaName(a.zone)+' on');
+  return upper(t);
+}
 function detail(x,done){
   const a=x.alert,box=h('div',{class:'panel detail'});
   const before=(a.observations||[]).find(o=>o.tool==='zone_history')?.result?.Ok;
   const near=((a.observations||[]).find(o=>o.tool==='related_events')?.result?.Ok?.citations||[]).map(s=>s.snippet);
   const missing=(a.failures||[]).some(f=>f.layer==='policy')?'Nothing could be looked up: earlier events, other cameras, the picture':a.degraded_context?[...new Set((a.failures||[]).filter(f=>f.layer==='tool').map(f=>unknown[f.what.split(':')[0]]||plain(f.what.split(':')[0])))].join(', '):'';
   box.append(h('a',{class:'btn plain back',href:'#/alerts/'+(x.list||'waiting')},'Back to the list'),h('h2',{},x.title),h('p',{class:'soft'},clock(a.started_at||a.created_at)+', '+ago(a.created_at)),shot(a),facts([
-    ['Area',areaName(a.zone)],['Camera',cameraName(a.camera)],['Seen',upper(plain(a.label)||'object')+(a.duration_s!=null?' for '+stay(a.duration_s)+' when the alert was sent':'')],
+    ['Summary',summaryOf(a)],['Area',areaName(a.zone)],['Camera',cameraName(a.camera)],['Seen',upper(plain(a.label)||'object')+(a.duration_s!=null?' for '+stay(a.duration_s)+' when the alert was sent':'')],
     ['Before',before&&(before.count?(before.count===1?'Once':before.count+' times')+' here in the 24 hours before':'Not in the 24 hours before')],
     ['Other cameras',near.slice(0,3).join('. ')+(near.length>3?'. And '+(near.length-3)+' more':'')],['Picture (AI, may be wrong)',a.caption],
     ['Why you',(a.escalation_reasons||[]).map(r=>reasons[r.split(':')[0]]||r).join(' ')],['Not known',missing],['To approve',(a.actions_awaiting_approval||[]).map(plain).join(', ')]]),how(a));
@@ -220,7 +227,7 @@ function detail(x,done){
   return box;
 }
 function ticket(a,t,done){
-  const row=h('div',{class:'row'},h('span',{class:'soft'},t?'Ticket '+t.id+(t.open?' is open':' was closed by '+t.closed_by):'The ticket is not open yet.'));
+  const row=h('div',{class:'row ticket'},h('div',{},h('b',{},t?'Ticket '+t.id+(t.open?' is open':' was closed by '+t.closed_by):'The ticket is not open yet.'),t&&h('p',{class:'soft small'},t.title+'. Opened by '+t.opened_by+'.')));
   if((!t||t.open)&&site.role!=='viewer'){const b=btn(t?'Close ticket':'Open ticket',()=>busy(b,'Saving',async()=>{await api('/api/ticket',{alert_id:a.alert_id,do:t?'close':'open'});done()}));row.append(b)}
   return row;
 }
@@ -243,7 +250,9 @@ function answerForm(a,title,done){
   const give=(text,verdict,cls)=>h('button',{type:'button',class:'btn '+cls,'aria-label':text+': '+title,onclick:async()=>{
     if(Date.now()-since<500)return;   // a click that was meant for the alert before
     row.querySelectorAll('button').forEach(b=>b.disabled=true);
-    try{const said=await api('/api/decide',{alert_id:a.alert_id,verdict,note:note.value});toast(said.ticket_error?'Your answer is saved, but the ticket is not open yet: '+said.ticket_error:said.ticket?'Saved. Ticket '+said.ticket+' is open.':'Your answer is saved.');done(true)}
+    try{const said=await api('/api/decide',{alert_id:a.alert_id,verdict,note:note.value});toast(said.ticket_error?'Your answer is saved, but the ticket is not open yet: '+said.ticket_error:said.ticket?'Saved. Ticket '+said.ticket+' is open.':'Your answer is saved.');
+      // A ticket is work to do: show it, and do not only say so for some seconds.
+      if(said.ticket||said.ticket_error)location.hash='#/alerts/decided/'+encodeURIComponent(a.alert_id);else done(true)}
     catch(e){toast('Your answer was not saved. '+e.message);if([404,409].includes(e.status))done(true);else row.querySelectorAll('button').forEach(b=>b.disabled=false)}
   }},text);
   row.append(give((a.actions_awaiting_approval||[]).includes('create_ticket')?'It is real, open ticket':'It is real','approved','go'),give('False alarm','rejected',''));
@@ -345,12 +354,15 @@ pages.ask=box=>{
     text=text.trim();if(!text)return;const c=h('div',{class:'panel'},h('h2',{},text),h('p',{class:'soft'},'Searching'));out.prepend(c);go.disabled=true;
     try{
       const d=await api('/api/ask',{question:text});c.lastChild.remove();
-      if(d.abstained)c.append(h('p',{},d.answer));else{const lines=d.answer.split('\n'),first=lines.find(l=>/^\d+ .*:$/.test(l)),note=lines.filter(l=>l!==first&&!l.startsWith('- ')&&!/\]$/.test(l)).join(' ');c.append(first?h('p',{},first.slice(0,-1)):'',h('ul',{class:'sources'},d.citations.map(s=>h('li',{},s.snippet,h('small',{class:'soft small'},h('br'),sourceKinds[s.kind]+': '+s.ref_id)))),note?h('p',{class:'hint'},note):'')}
+      const m=d.by_model;
+      if(m?.understood_as)c.append(h('p',{class:'soft small'},'Understood as: '+m.understood_as));
+      if(m?.text)c.append(h('p',{class:'written'},m.text),h('p',{class:'soft small'},'Written by the language model of this site ('+m.model+') from the sources below. It can be wrong, the sources count.'));
+      if(d.abstained)c.append(h('p',{},d.answer));else{const lines=d.answer.split('\n'),first=lines.find(l=>/^\d+ .*:$/.test(l)),note=lines.filter(l=>l!==first&&!l.startsWith('- ')&&!/\]$/.test(l)).join(' ');c.append(first?h('p',{},first.slice(0,-1)):'',h(m?.text?'ol':'ul',{class:'sources'},d.citations.map(s=>h('li',{},s.snippet,h('small',{class:'soft small'},h('br'),sourceKinds[s.kind]+': '+s.ref_id)))),note?h('p',{class:'hint'},note):'')}
       q.value='';
     }catch(e){c.lastChild.textContent=e.message}
     go.disabled=false;
   };
-  box.append(head('Ask','Questions about events and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many vehicles waited today?','Which alerts were a false alarm?','Any intruder this week?','What was ignored today?','What should I do when an alert comes?'].map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
+  box.append(head('Ask','Questions about events, your cameras and areas, and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many vehicles waited today?','Which alerts were a false alarm?','Any intruder this week?','What was ignored today?','Which cameras are there?',site.cameras[0]&&'What does camera '+site.cameras[0].name+' look for?','Which areas are there?','What should I do when an alert comes?'].filter(Boolean).map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
 };
 
 pages.account=box=>{

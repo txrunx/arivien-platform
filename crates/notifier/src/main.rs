@@ -21,6 +21,7 @@ fn main() {
     let test = Message { title: "Arivien test".into(), text: "Phone alerts work.".into(), urgent: false };
     let link = env("ARIVIEN_URL", "");
     let details = env("PHONE_DETAILS", "off") == "on";
+    let with_summary = env("PHONE_SUMMARY", "off") == "on";
     let everything = env("PHONE_FOR", "pending") == "all";
     let give_up_after = env_num("PHONE_GIVE_UP_S", 86400.0);
     if std::env::args().nth(1).as_deref() == Some("--test") {
@@ -95,7 +96,7 @@ fn main() {
             let sent = phone.and_then(|p| {
                 let picture = alert["picture"].as_str().filter(|_| p.pictures && m.topic != TOPIC_REMINDER).and_then(|id| picture(&redactor, id));
                 p.send(
-                    &message(&m.topic, &alert, p.details.unwrap_or(details).then_some(&p.names), now()),
+                    &message(&m.topic, &alert, p.details.unwrap_or(details).then_some(&p.names), with_summary, now()),
                     p.link.as_deref().unwrap_or(&link),
                     picture.as_deref(),
                 )

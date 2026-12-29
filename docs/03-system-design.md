@@ -82,8 +82,8 @@ really writes.
 | MemoryRecord | `memory-record.schema.json` | `rag::index::Chunk` | `chunks` |
 | TraceSpan | `trace-span.schema.json` | `event_store::telemetry` | OpenTelemetry collector |
 
-One Frigate object can become several events, at most one of each type. The key is
-`event_id:event_type`.
+One Frigate object can become several events, at most one of each type in each area. The key is
+`event_id:event_type`, and `event_id:event_type@zone` when the same person goes on into another area.
 
 | Database | Volume | Tables | Who can reach it |
 |---|---|---|---|

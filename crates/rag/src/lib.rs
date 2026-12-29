@@ -3,6 +3,7 @@
 
 pub mod eval;
 pub mod index;
+pub mod model;
 pub mod question;
 pub mod text;
 
@@ -75,6 +76,9 @@ pub struct RagAnswer {
     /// Why there is no answer: nothing_found, not_covered, private, other_site, scope_unavailable
     pub reason: Option<&'static str>,
     pub budget_used: RagBudget,
+    /// Only when a language model of this site helped
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_model: Option<model::Written>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -117,6 +121,9 @@ pub struct RouteWords {
     pub summary: Vec<String>,
     pub nearby: Vec<String>,
     pub private: Vec<String>,
+    /// Ask for the cameras and areas themselves, not for what they saw.
+    #[serde(default)]
+    pub setup: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -184,7 +191,10 @@ struct Found {
 impl Engine<'_> {
     pub fn ask(&self, query: &RagQuery, now: f64, scope: &Scope) -> Result<RagAnswer, String> {
         let limit = self.budget(query.budget);
-        let cameras = self.index.cameras();
+        // A new camera can be asked about before it has seen anything.
+        let mut cameras: BTreeSet<String> = self.index.cameras().into_iter().collect();
+        cameras.extend(self.semantics.about.cameras.iter().map(|c| c.id.clone()));
+        let cameras: Vec<String> = cameras.into_iter().collect();
         let read = |text: &str| Question::read(text, now, self.semantics, self.graph, &cameras, self.config);
         let mut q = read(&query.text);
         let mut used = RagBudget { max_loops: 0, ..Default::default() };
@@ -196,6 +206,7 @@ impl Engine<'_> {
             abstained: true,
             reason: Some(reason),
             budget_used: used,
+            by_model: None,
         };
         if q.private {
             return Ok(abstain(Route::Refused, "private", &[], used));
@@ -277,12 +288,12 @@ impl Engine<'_> {
         if q.now {
             answer += &format!("\n{}", self.config.sentence("now", &[]));
         }
-        Ok(RagAnswer { answer, citations, route: q.route, abstained: false, reason: None, budget_used: used })
+        Ok(RagAnswer { answer, citations, route: q.route, abstained: false, reason: None, budget_used: used, by_model: None })
     }
 
     /// What was looked for, in words: an answer "nothing" is worth little without it.
     fn wanted(&self, q: &Question, f: &Filter) -> String {
-        let plain = |x: &str| x.replace('_', " ");
+        let plain = |x: &str| self.semantics.called(x);
         let mut out: Vec<String> = vec![];
         out.extend(q.event_types.iter().flatten().map(|t| event_store::title(t).to_lowercase()));
         out.extend(q.labels.iter().map(|l| self.semantics.glossary.labels(l).first().cloned().unwrap_or_else(|| l.to_lowercase())));
@@ -349,13 +360,21 @@ impl Engine<'_> {
         let looked = self.wanted(q, &self.filter(q, extra));
         if all.is_empty() {
             let answer = format!("No {looked} was seen without an alert.");
-            return Ok(RagAnswer { answer, citations: vec![], route: q.route, abstained: true, reason: Some("nothing_found"), budget_used: used });
+            return Ok(RagAnswer {
+                answer,
+                citations: vec![],
+                route: q.route,
+                abstained: true,
+                reason: Some("nothing_found"),
+                budget_used: used,
+                by_model: None,
+            });
         }
         let citations: Vec<_> = all
             .iter()
             .take(limit.top_k)
             .map(|c| {
-                let name = |x: &Option<String>| x.as_deref().unwrap_or("no area").replace('_', " ");
+                let name = |x: &Option<String>| x.as_deref().map_or("no area".into(), |x| self.semantics.called(x));
                 let when = clock(c.starts.unwrap_or_default(), self.semantics.timezone());
                 let snippet = format!("{} in {}, camera {}, {when}. No alert: {}", name(&c.label), name(&c.zone), name(&c.camera), c.text);
                 RagCitation { kind: CitationKind::Event, ref_id: c.ref_id.clone(), snippet, score: 1.0 }
@@ -363,7 +382,7 @@ impl Engine<'_> {
             .collect();
         let mut out = vec![format!("{} seen without an alert, newest first:", times(all.len()))];
         out.extend(citations.iter().map(|c| format!("- {} [{}]", c.snippet, c.ref_id)));
-        Ok(RagAnswer { answer: out.join("\n"), citations, route: q.route, abstained: false, reason: None, budget_used: used })
+        Ok(RagAnswer { answer: out.join("\n"), citations, route: q.route, abstained: false, reason: None, budget_used: used, by_model: None })
     }
 
     fn budget(&self, asked: Option<RagBudget>) -> RagBudget {
@@ -405,10 +424,36 @@ impl Engine<'_> {
     fn search(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<Found> {
         let f = self.filter(q, extra);
         match q.route {
+            Route::Document if q.setup => self.setup(q, extra, limit),
             Route::Structured | Route::Graph => self.listed(q, &f, limit),
             Route::Summary => self.summary(q, &f, limit),
             _ => self.ranked(q, &f, limit),
         }
+    }
+
+    /// The cameras and areas as they are set up: those that the question names, or all of them.
+    fn setup(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<Found> {
+        let about = &self.semantics.about;
+        let camera = |id: &str| extra.camera.as_deref().map_or_else(|| q.cameras.as_ref().is_some_and(|c| c.contains(id)), |c| c == id);
+        let area = |id: &str| extra.zone.as_deref().map_or_else(|| q.zones.as_ref().is_some_and(|z| z.contains(id)), |z| z == id);
+        let of_areas = q.words.iter().any(|w| ["area", "areas", "zone", "zones"].contains(&w.as_str()));
+        let mut wanted: Vec<String> = vec![];
+        for c in about.cameras.iter().filter(|c| camera(&c.id)) {
+            wanted.push(index::setup_ref("camera", &c.id));
+            wanted.extend(c.areas.iter().filter(|_| of_areas).map(|a| index::setup_ref("area", &a.id)));
+        }
+        wanted.extend(about.areas().filter(|(_, a)| area(&a.id)).map(|(_, a)| index::setup_ref("area", &a.id)));
+        if wanted.is_empty() {
+            let kind = if of_areas { "area" } else { "camera" };
+            wanted.push(index::setup_ref(kind, ""));
+            wanted.extend(about.cameras.iter().filter(|_| !of_areas).map(|c| index::setup_ref(kind, &c.id)));
+            wanted.extend(about.areas().filter(|_| of_areas).map(|(_, a)| index::setup_ref(kind, &a.id)));
+        }
+        let all = self.index.list(&self.filter(q, &RagFilters::default()))?;
+        let mut told = BTreeSet::new();
+        let found: Vec<_> = wanted.iter().filter(|w| told.insert(*w)).filter_map(|w| all.iter().find(|c| c.ref_id == *w)).cloned().collect();
+        let (total, missing) = (found.len(), if found.is_empty() { q.words.clone() } else { vec![] });
+        Ok(Found { evidence: found.into_iter().take(limit.top_k).map(|c| (1.0, c)).collect(), total, compared: total.min(limit.max_rerank), missing })
     }
 
     /// Exact filters. What the filters do not explain must be in the text of the events.
@@ -531,7 +576,7 @@ impl Engine<'_> {
         // "cleaner" and "cleaning" begin alike: worth less than the same word.
         let alike = |t: &String| t.len() >= 5 && has.iter().any(|h| h.len() >= 5 && h.get(..5) == t.get(..5));
         let worth = |t: &String| {
-            if has.contains(t) || same(t) {
+            if has.contains(t) || same(t) || c.kind == "document" && says(&c.text, t) {
                 1.0
             } else if alike(t) {
                 0.7
@@ -550,6 +595,8 @@ impl Engine<'_> {
         let g = &self.semantics.glossary;
         let mut known: BTreeSet<String> =
             self.semantics.zones().flat_map(|(z, _)| text::words(&z.replace('_', " "))).chain(cameras.iter().flat_map(|c| text::words(c))).collect();
+        known.extend(self.semantics.about.cameras.iter().flat_map(|c| text::words(&c.name)));
+        known.extend(self.semantics.about.areas().flat_map(|(_, a)| text::words(&a.name)));
         known.extend(g.words().flat_map(text::words));
         known.extend(self.config.words.document.iter().chain(&self.config.words.summary).flat_map(|w| text::words(w)));
         known.extend(
@@ -612,6 +659,29 @@ fn about(c: &Chunk) -> BTreeSet<String> {
     stems(&format!("{} {}", c.text, c.synonyms)).into_iter().collect()
 }
 
+/// Rules are written in other words than questions: "may unload from 07:00 to 11:00" is about
+/// "allowed" and about "morning". `t` is the stem of a word of the question.
+fn says(text: &str, t: &str) -> bool {
+    if ["allow", "permit", "permitt"].contains(&t) {
+        let words = text::words(text);
+        return words.iter().any(|w| ["may", "allowed", "permitted", "permission", "forbidden"].contains(&w.as_str()));
+    }
+    let part = match t {
+        "morn" => (5 * 60, 12 * 60),
+        "afternoon" => (12 * 60, 18 * 60),
+        "even" => (17 * 60, 24 * 60),
+        _ => return false,
+    };
+    // "07:00 to 11:00", "09:00-18:00"
+    let clock = |w: &str| {
+        let (h, m) = w.split_once(':')?;
+        let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 25 && m < 60).then_some(h * 60 + m)
+    };
+    let times: Vec<Option<u32>> = text.split(|c: char| !c.is_ascii_digit() && c != ':').filter(|w| !w.is_empty()).map(clock).collect();
+    times.windows(2).filter_map(|w| w[0].zip(w[1])).any(|(from, to)| from < to && from < part.1 && to > part.0)
+}
+
 fn times(n: usize) -> String {
     if n == 1 {
         "1 time something was".into()
@@ -643,4 +713,20 @@ fn write(q: &Question, kept: &[(f32, Chunk)], total: usize) -> String {
 /// "Tue 22 Dec 2026 23:14" in the time of the site.
 pub fn clock(t: f64, tz: chrono_tz::Tz) -> String {
     local(t, tz).format("%a %-d %b %Y %H:%M").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says;
+
+    #[test]
+    fn a_time_in_a_rule_is_a_part_of_the_day() {
+        let rule = "Delivery times: Trucks may unload from 07:00 to 11:00.";
+        assert!(says(rule, "morn") && says(rule, "allow"));
+        assert!(!says(rule, "afternoon") && !says(rule, "even") && !says(rule, "truck"));
+        assert!(says("Open 09:00-18:00", "afternoon") && !says("Open at 09:00", "morn"), "one time is no span");
+        for odd in ["", "ratio 16:9, 99:99 to 25:61", ":", "07:00 to :", "Call 112"] {
+            assert!(!says(odd, "morn") && !says(odd, "allow"), "{odd}");
+        }
+    }
 }
