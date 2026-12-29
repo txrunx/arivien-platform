@@ -20,6 +20,21 @@ fn golden_cases() {
     }
 }
 
+/// Random messages. What is right was said by other programs, pyshacl 0.40.2 and owlrl 7.6.2,
+/// with the same ontology, site graph and shapes: our engine must judge like the standards.
+#[test]
+fn random_cases_are_judged_like_the_reference_engines() {
+    let v = validator();
+    let text = std::fs::read_to_string(format!("{ROOT}/tests/golden-set/semantics-random.jsonl")).unwrap();
+    let wrong: Vec<_> = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|case| v.validate(&case["data"].to_string()).unwrap()["sh:conforms"] != case["conforms"])
+        .map(|case| case["name"].to_string())
+        .collect();
+    assert!(text.lines().count() == 300 && wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn a_camera_in_a_zone_is_in_the_site() {
     let new = json!({"@context": {"@vocab": "https://arivien.local/ns#"}, "@id": "https://arivien.local/id/camera/new", "locatedIn": {"@id": "https://arivien.local/id/zone/stock_room"}});

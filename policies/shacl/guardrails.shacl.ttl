@@ -4,18 +4,20 @@
 @prefix sh:  <http://www.w3.org/ns/shacl#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 
-arv:shapes owl:versionInfo "shapes-1.0.0" .
+arv:shapes owl:versionInfo "shapes-1.1.0" .
 
 arv:UnauthorizedPresenceShape a sh:NodeShape ; sh:targetClass arv:UnauthorizedPresence ;
   sh:property [ sh:path arv:score ; sh:minCount 1 ; sh:minInclusive 0.5 ; sh:message "unauthorized presence needs a score of 0.5 or more" ] ;
   sh:property [ sh:path arv:durationSeconds ; sh:minCount 1 ; sh:minInclusive 5.0 ; sh:message "unauthorized presence needs 5 seconds or more" ] ;
   sh:property [ sh:path arv:occurredIn ; sh:minCount 1 ; sh:class arv:RestrictedZone ; sh:message "unauthorized presence needs a restricted zone" ] .
 
+# "None of its events is serious" and not "not all of them are": one harmless event next to a
+# serious one must not open the way.
 arv:HighRiskApprovalShape a sh:NodeShape ; sh:targetClass arv:Alert ;
   sh:message "a high-risk alert must wait for a person" ;
   sh:or (
-    [ sh:not [ sh:path arv:about ; sh:class arv:HighRiskEvent ] ]
-    [ sh:path arv:requiresHumanApproval ; sh:hasValue true ]
+    [ sh:path arv:about ; sh:minCount 1 ; sh:not [ sh:class arv:HighRiskEvent ] ]
+    [ sh:path arv:requiresHumanApproval ; sh:hasValue true ; sh:maxCount 1 ]
   ) .
 
 arv:LifecycleShape a sh:NodeShape ; sh:targetClass arv:Event ;
@@ -35,6 +37,6 @@ arv:ZoneOverlapShape a sh:NodeShape ; sh:targetClass arv:Zone ;
 arv:NotificationGateShape a sh:NodeShape ; sh:targetClass arv:SendNotification ;
   sh:message "a notification about a high-risk event needs an approval first" ;
   sh:or (
-    [ sh:not [ sh:path arv:about ; sh:class arv:HighRiskEvent ] ]
-    [ sh:path arv:approvedBy ; sh:minCount 1 ]
+    [ sh:path arv:about ; sh:minCount 1 ; sh:not [ sh:class arv:HighRiskEvent ] ]
+    [ sh:path arv:approvedBy ; sh:minCount 1 ; sh:nodeKind sh:IRI ]
   ) .

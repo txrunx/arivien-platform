@@ -15,6 +15,8 @@ enum Rule {
     MaxInclusive(f64),
     Class(String),
     HasValue(String),
+    /// sh:nodeKind sh:IRI, the only kind that is used
+    IsIri,
     LessThanOrEquals(String),
     Disjoint(String),
     Property(Shape),
@@ -95,6 +97,7 @@ fn shape(g: &Graph, node: &str, name: &str, depth: usize) -> Result<Shape, Strin
             "maxInclusive" => Rule::MaxInclusive(limit()?),
             "class" => Rule::Class(o.clone()),
             "hasValue" => Rule::HasValue(o.clone()),
+            "nodeKind" if *o == format!("<{SH}IRI>") => Rule::IsIri,
             "lessThanOrEquals" => Rule::LessThanOrEquals(o.clone()),
             "disjoint" => Rule::Disjoint(o.clone()),
             "property" => Rule::Property(inner(o)?),
@@ -145,6 +148,7 @@ impl Shape {
                 Rule::MinInclusive(n) => (values.iter().all(|v| number(v).is_some_and(|v| v >= *n)), "MinInclusiveConstraintComponent"),
                 Rule::MaxInclusive(n) => (values.iter().all(|v| number(v).is_some_and(|v| v <= *n)), "MaxInclusiveConstraintComponent"),
                 Rule::Class(c) => (values.iter().all(|v| g.has(v, TYPE, c)), "ClassConstraintComponent"),
+                Rule::IsIri => (values.iter().all(|v| v.starts_with('<')), "NodeKindConstraintComponent"),
                 Rule::HasValue(v) => (values.contains(&v.as_str()), "HasValueConstraintComponent"),
                 Rule::LessThanOrEquals(p) => {
                     let ok = values.iter().all(|a| g.objects(node, p).all(|b| number(a).zip(number(b)).is_some_and(|(a, b)| a <= b)));
@@ -195,6 +199,8 @@ mod tests {
             ("sh:property [ sh:path a:p ; sh:maxInclusive 5 ]", "a:p 5.0", "a:p 5.1"),
             ("sh:property [ sh:path a:p ; sh:class a:C ]", "a:p a:c", "a:p a:d"),
             ("sh:property [ sh:path a:p ; sh:hasValue true ]", "a:p true", "a:p false"),
+            ("sh:property [ sh:path a:p ; sh:nodeKind sh:IRI ]", "a:p a:c", "a:p \"c\""),
+            ("sh:property [ sh:path a:p ; sh:not [ sh:class a:C ] ]", "a:p a:d, a:e", "a:p a:d, a:c"),
             ("sh:property [ sh:path a:p ; sh:lessThanOrEquals a:q ]", "a:p 1 ; a:q 1.0", "a:p 2 ; a:q 1"),
             ("sh:property [ sh:path a:p ; sh:disjoint a:q ]", "a:p a:c ; a:q a:d", "a:p a:c ; a:q a:c, a:d"),
             ("sh:not [ sh:path a:p ; sh:class a:C ]", "a:p a:d", "a:p a:c"),
@@ -210,6 +216,7 @@ mod tests {
         for bad in [
             "sh:property [ sh:path a:p ; sh:pattern \"x\" ]",
             "sh:closed true",
+            "sh:property [ sh:path a:p ; sh:nodeKind sh:Literal ]",
             "sh:property [ sh:path [ sh:inversePath a:p ] ; sh:minCount 1 ]",
             "sh:property [ sh:path a:p ]",
         ] {

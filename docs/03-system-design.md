@@ -26,7 +26,7 @@ installation ([04-local-setup.md](04-local-setup.md)) and questions in detail ([
 | `console` | `arivien-console` | Approval screen, signed answers, reminders | `lib.rs`, page in `page.html`, `app.js`, `setup.js` |
 | `settings` | `arivien-settings` | Login, users, settings page, makes the files of the other services. With `--finder` it looks for cameras | `lib.rs`, `model.rs`, `render.rs`, `auth.rs`, `qr.rs`, `find.rs` |
 | `home` | `arivien-home` | Alerts for Home Assistant | `lib.rs` |
-| `notifier` | `arivien-notifier` | Phone messages through ntfy and Telegram | `lib.rs` |
+| `notifier` | `arivien-notifier` | Phone messages: Arivien app (Web Push), ntfy, Telegram | `push.rs`, `lib.rs` |
 | `redactor` | `arivien-redactor` | Blurs pictures, asks a vision model about them | `lib.rs` |
 | `gateway` | `arivien-gateway` | Sends what the gate lets through to a cloud | `lib.rs` |
 
@@ -607,7 +607,8 @@ picture, when a vision model wrote one.
 |---|---|---|---|
 | Guardrails and routing | 200 cases | `make test-golden` | 200 right |
 | Blurring | 42 public photos with 154 faces | by hand, see [TEST_RESULTS.md](../TEST_RESULTS.md) | 0 faces found afterwards |
-| Shapes | 25 cases | `make shacl-check` | 25 right |
+| Shapes | 36 cases | `make shacl-check` | 36 right |
+| Shapes, compared with pyshacl and owlrl | 300 random cases | `cargo test -p semantic-validator` | 300 right |
 | Policies | 14 tests | `make policy-check` | 14 pass |
 | Harness: budgets, hook, tools | in Rust | `make test` | pass |
 | Questions | 44 questions | `make rag-eval` | recall 0.97, precision 0.99, citations 1.00, abstention 0.98 |
