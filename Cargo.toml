@@ -19,7 +19,7 @@ oxrdf = "0.3"
 oxttl = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.10"
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 ureq = "2"
 event-store = { path = "crates/event-store" }
 frigate-normalizer = { path = "crates/frigate-normalizer" }
