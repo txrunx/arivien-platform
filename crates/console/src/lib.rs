@@ -383,6 +383,39 @@ mod tests {
         }
     }
 
+    /// UI report of 30 December: "Person came in" does not show
+    #[test]
+    fn who_came_in_is_counted_whatever_the_area_is_for() {
+        let s = site();
+        let seen = |id: &str, kind: &str, zone: Value, status: &str| {
+            let e = serde_json::from_value(json!({"event_id": id, "trace_id": "t", "event_type": kind, "status": status, "lifecycle": "end", "camera": "dock",
+                "zone": zone, "label": "person", "score": 0.9, "started_at": 9000.0, "duration_s": 9.0, "semantics_version": "", "redacted_snapshot_ref": null}));
+            s.store.save_event(&e.unwrap()).unwrap();
+        };
+        seen("a", "person_entered", json!("gate"), "emitted");
+        seen("b", "unauthorized_presence", json!("vault"), "emitted");
+        seen("c", "person_presence", json!("hall"), "emitted");
+        seen("d", "person_presence", json!("hall"), "emitted"); // first came in, then stayed long
+        seen("d", "loitering", json!("hall"), "emitted");
+        seen("e", "person_presence", Value::Null, "emitted");
+        seen("f", "person_entered", json!("gate"), "insufficient_evidence");
+        let v = s
+            .ask(Request { method: "GET", path: "/api/report", query: "from=7200&to=10800&step=3600", proxy_key: "p", person: "asha", ..Default::default() })
+            .1;
+        assert_eq!(v["came_in"]["people"], 4, "{v}");
+        let rows: Vec<_> = v["rows"].as_array().unwrap().iter().map(|r| (r["area"].as_str(), r["event_type"].as_str().unwrap(), r["count"].as_i64())).collect();
+        for row in [
+            (Some("gate"), "person_entered", Some(1)),
+            (Some("hall"), "person_entered", Some(1)),
+            (Some("hall"), "loitering", Some(1)),
+            (None, "person_presence", Some(1)),
+        ] {
+            assert!(rows.contains(&row), "{row:?} in {rows:?}");
+        }
+        let latest = v["latest"].as_array().unwrap();
+        assert_eq!((latest.len(), latest.iter().filter(|x| x["counted"] == 0).count()), (6, 1), "the short one is listed too: {latest:?}");
+    }
+
     #[test]
     fn an_answer_moves_the_alert_to_decided() {
         let s = site();

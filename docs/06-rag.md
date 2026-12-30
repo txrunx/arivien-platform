@@ -344,7 +344,7 @@ limited from the first day when one does.
 
 `tests/rag-golden/corpus.jsonl` holds 13 invented events around a fixed date. One of them belongs
 to another site, one is suppressed, and all have a name and a number plate in their raw message.
-`queries.jsonl` holds 55 questions with the expected sources and way.
+`queries.jsonl` holds 57 questions with the expected sources and way.
 
 ### 9.3 Running locally
 
@@ -368,7 +368,7 @@ without rerank                     1.00      0.96  0.99      1.00     1.00      
 without self_correction            0.90      1.00  0.90      1.00     1.00       0.92   0.96
 ```
 
-All 55 are right. Rules are written in other words than questions, so in a document "may" also counts
+All 57 are right. Rules are written in other words than questions, so in a document "may" also counts
 for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 55 questions
 are few: a site will find others. Older output is in [TEST_RESULTS.md](../TEST_RESULTS.md).
 

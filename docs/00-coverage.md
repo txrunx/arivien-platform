@@ -236,7 +236,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Users with roles, one login for everything | UI | implemented | `crates/settings/src/auth.rs`, `make settings-test` | - | - | - |
 | Phone connected with a code | UI | implemented | `crates/settings/src/qr.rs`, read back with the QR reader of OpenCV, line 20 in `TEST_RESULTS.md` | - | - | - |
 | Home Assistant | UI | partial | `crates/home`, `make settings-test` against a pretend broker | Not tried with a real Home Assistant. The connection is not encrypted | Connect a real one | `crates/home/src/lib.rs` |
-| Reports and a file for Excel | UI | implemented | `Store::report`, test `the_report_counts_and_the_spreadsheet_runs_no_formula` | - | - | - |
+| Reports and a file for Excel | UI | implemented | `Store::report`, tests `the_report_counts_and_the_spreadsheet_runs_no_formula`, `who_came_in_is_counted_whatever_the_area_is_for`, `tests/screen` | - | - | - |
 | Live video in the browser | UI | partial | `crates/console/src/app.js`, `configs/caddy/Caddyfile`, tried by hand with a webcam stream | No network camera and no camera with H.265 was here | Try both at the first site | `crates/settings/src/render.rs` |
 | Recordings by day and time | UI | partial | `crates/console/src/play.js`, `node --test tests/screen/*.mjs`, tried by hand with the recorder of Frigate | The form for Safari was not tried | Open the page on an iPhone | `crates/console/src/film.js` |
 | Animals and things as a rule of an area | UI | implemented | test `animals_and_things_count_only_where_somebody_asked_for_them` | - | - | - |
@@ -266,4 +266,4 @@ The largest gaps, in the order in which they help most:
 | 2026-12-24 | 0.6.0 | 88 | 19 | 1 | 0 | 20 | New layer UI: settings page, roles, areas drawn on the picture, ready setups, reports, Home Assistant |
 | 2026-12-27 | 0.7.0 | 91 | 22 | 1 | 0 | 20 | After the first reports of testers: live video, recordings, areas with up to 30 corners that count at once, animals and things, pictures on the phone, questions about ignored events, clear messages when something is not connected |
 | 2026-12-29 | 0.7.0 | 94 | 22 | 1 | 0 | 20 | Arivien app for phones, security rubric, ontology engine compared with pyshacl and owlrl: a harmless event could hide a serious one in the shapes, closed |
-| 2026-12-30 | 0.7.0 | 97 | 22 | 1 | 0 | 22 | Second step at the sign-in, who looked, sealed backups, made-up week. After the second report: recordings with a known length, tickets for areas that were changed, clothes and rules in questions, a clear end of each answer |
+| 2026-12-30 | 0.7.0 | 97 | 22 | 1 | 0 | 22 | Second step at the sign-in, who looked, sealed backups, made-up week. After the second report: recordings with a known length, tickets for areas that were changed, clothes and rules in questions, a clear end of each answer. After the third: reports refresh by themselves and count everybody who came in, questions count alerts |

@@ -11,6 +11,27 @@ version 0.5. CI has to show that the Dockerfiles work. Clippy and `cargo audit` 
 **The camera was a public test photo that moves**, sent the way a webcam sends its pictures. No real
 network camera, phone, Telegram, Home Assistant or iPhone was here.
 
+## 30 December 2026, third report
+
+Three points about the screen, found in d8a5360. Images made like those below, **not with the Dockerfiles**.
+
+| Point | Cause | Test |
+|---|---|---|
+| Reports show late | The page loaded once. A person who broke no rule was stored only after leaving | `tests/screen/screen.test.mjs`, `who_stands_where_no_rule_asks_is_told_at_once_and_only_once`. On a running copy: 4 of 4 people in the report 7 s after they came, still standing there |
+| "Person came in" does not show | Only one kind of area counted | `who_came_in_is_counted_whatever_the_area_is_for` |
+| "how many alerts" finds nothing | The word was not known | `how_many_alerts_is_answered_with_a_number`, `make rag-eval` |
+
+| What | Result |
+|---|---|
+| `cargo test --workspace`, `node --test tests/screen/*.mjs` | 311 and 10 passed, 0 failed |
+| `make acceptance`, `make settings-test`, `make backup-test`, `make smoke` | 61, 53, 8 and all passed |
+| `make policy-check`, `make shacl-check`, `make security` | 18 of 18; 36 cases, 0 wrong; 89 of 100, every must met |
+| `make rag-eval` | 57 of 57 |
+| Made-up plant on a running copy | All 193 visits, 29 answers and 104 questions right. Four people who stand in four kinds of areas: right in the report and in the answers |
+
+The 200 recorded cases give the same alerts as before. Those with a long stay now have one quiet
+`person_presence` record in front. **Not tried:** a real person in front of a real camera.
+
 ## 30 December 2026, second report
 
 After a test report with five bugs, found in the commit 991ece3. Each one has tests of its own now. The

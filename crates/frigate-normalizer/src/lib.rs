@@ -125,11 +125,19 @@ impl Normalizer {
 
 /// At most one event of each type for one object. Before the end it must be certain
 /// (long enough and a good score); at the end the best explanation is emitted, so
-/// that every object leaves a record.
+/// that every object leaves a record. A person in an area is also told when no rule asks for
+/// it: who stands there must not wait for the end to be seen in the reports.
 fn emit(semantics: &Semantics, id: &str, t: &mut Track, duration_s: f64, ended: bool) -> Option<NormalizedEvent> {
     let m = semantics.classify(&t.label, &t.zones, duration_s, t.started_at + duration_s);
     let certain = m.reached && t.score.is_some_and(|s| s >= semantics.min_score(m.event_type));
-    if !(certain || ended && t.emitted.is_empty()) || !t.emitted.insert(m.event_type) {
+    let present = m.event_type == EventType::PersonPresence
+        && t.emitted.is_empty()
+        && semantics.enough_evidence(duration_s)
+        && m.zone.as_deref().is_some_and(|z| semantics.known_zone(z))
+        && t.score.is_some_and(|s| s >= semantics.min_score(m.event_type));
+    // "Was here" is no explanation yet: the end may know a better one.
+    let unexplained = t.emitted.iter().all(|e| *e == EventType::PersonPresence);
+    if !(certain || present || ended && unexplained) || !t.emitted.insert(m.event_type) {
         return None;
     }
     t.told.extend(t.inside.keys().chain(&m.zone).map(|z| (m.event_type, z.clone())));
@@ -223,6 +231,24 @@ mod tests {
         let e = n.tick(1100.0);
         assert_eq!((e[0].lifecycle, e[0].status), (Lifecycle::TimedOut, EventStatus::InsufficientEvidence));
         assert_eq!(n.active(), 0);
+    }
+
+    /// "Person came in" was missing in the reports until the person had left again.
+    #[test]
+    fn who_stands_where_no_rule_asks_is_told_at_once_and_only_once() {
+        let mut n = normalizer();
+        let at = |kind: &str, t: f64| {
+            let mut m = msg(kind, t, 0.9);
+            m["after"]["entered_zones"] = json!(["entrance"]);
+            m
+        };
+        n.message(&at("new", 1000.0), 1000.0).unwrap();
+        assert!(n.tick(1004.0).is_empty());
+        let first = n.tick(1005.0);
+        assert_eq!((first.len(), first[0].event_type, first[0].status), (1, EventType::PersonPresence, EventStatus::Emitted));
+        assert!(n.tick(1030.0).is_empty());
+        assert_eq!(n.tick(1120.0)[0].event_type, EventType::Loitering, "the long stay is still reported");
+        assert!(n.message(&at("end", 1130.0), 1130.0).unwrap().is_empty());
     }
 
     #[test]

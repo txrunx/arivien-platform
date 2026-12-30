@@ -53,3 +53,5 @@
 {"name": "document: may, without who", "query": "may enter after closing?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
 {"name": "unanswerable: clothes", "query": "the person wears which color shirt", "filters": {}, "route": null, "expected": [], "abstain": true}
 {"name": "unanswerable: a colour", "query": "Did a red car come yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "alerts: how many", "query": "how many alerts from the stock room", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e12:unauthorized_presence"], "abstain": false}
+{"name": "alerts: waiting, nothing about trucks", "query": "how many alerts are waiting in the entrance", "filters": {}, "route": "structured", "expected": [], "abstain": true}

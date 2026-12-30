@@ -238,6 +238,11 @@ console refuses every request without the right proxy key. An answer also needs 
 that only the page can send, so another website cannot answer for a signed-in person.
 **Tickets.** When the alert proposes one, the button "It is real, open ticket" appears. The console
 checks the signed answer, the shapes and OPA, then stores the ticket with the name of the person.
+A person who is in an area but breaks no rule is stored as `person_presence` after `min_duration_s`
+(5 s), not only at the end. It never becomes an alert. If the visit turns into something with a name
+of its own, such as `loitering`, the reports show that one instead. The stored duration is the one at
+that moment, as for every event.
+
 The kind of the area counts as it was when the event came in: the stored report of that check decides
 when somebody has changed or removed the area since. Every other objection still stops the ticket
 (`shapes_agree` in `crates/console/src/lib.rs`).

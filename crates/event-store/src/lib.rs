@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS events(
   event_key TEXT PRIMARY KEY, event_id TEXT NOT NULL, event_type TEXT NOT NULL, camera TEXT NOT NULL,
   zone TEXT, status TEXT NOT NULL, started_at REAL NOT NULL, payload TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_zone ON events(zone, started_at);
+CREATE INDEX IF NOT EXISTS events_time ON events(started_at);
 CREATE TABLE IF NOT EXISTS decisions(
   event_key TEXT PRIMARY KEY, event_id TEXT NOT NULL, decision TEXT NOT NULL, decided_at REAL NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alerts(
@@ -427,7 +428,8 @@ impl Store {
     }
 
     /// The numbers of a time span, in steps of `step` seconds. One object counts once in
-    /// each area, however long it stayed.
+    /// each area, however long it stayed. A person who came into any area came in, also when
+    /// the visit has another name: a closed area, a long stay, or nothing that a rule asks for.
     pub fn report(&self, from: f64, to: f64, step: f64) -> rusqlite::Result<Value> {
         let rows = |sql: &str, names: &[&str]| -> rusqlite::Result<Vec<Value>> {
             let mut q = self.db.prepare(sql)?;
@@ -440,9 +442,14 @@ impl Store {
             })?;
             found.collect()
         };
-        let span = "e.started_at>=?1 AND e.started_at<?2 AND e.status='emitted' AND e.event_type NOT IN ('unclassified','person_presence')";
+        // A stay that became something with a name of its own is not told twice.
+        let once = "NOT (e.event_type='person_presence' AND EXISTS(SELECT 1 FROM events o WHERE o.event_key>e.event_id||':' AND o.event_key<e.event_id||';'
+                    AND o.event_key<>e.event_key AND o.event_type<>'unclassified' AND o.status='emitted' AND (o.zone IS e.zone OR e.zone IS NULL)))";
+        let kind = "CASE WHEN e.event_type='person_presence' AND e.zone IS NOT NULL THEN 'person_entered' ELSE e.event_type END";
+        let time = "e.started_at>=?1 AND e.started_at<?2 AND e.event_type<>'unclassified'";
+        let span = format!("{time} AND e.status='emitted'");
         let by_area = rows(
-            &format!("SELECT e.zone, e.event_type, COUNT(*), SUM(COALESCE(d.decision,'')='pass'), CAST((e.started_at-?1)/?3 AS INTEGER) FROM events e LEFT JOIN decisions d USING(event_key) WHERE {span} GROUP BY 1,2,5"),
+            &format!("SELECT e.zone, {kind}, COUNT(*), SUM(COALESCE(d.decision,'')='pass'), CAST((e.started_at-?1)/?3 AS INTEGER) FROM events e LEFT JOIN decisions d USING(event_key) WHERE {span} AND {once} GROUP BY 1,2,5"),
             &["area", "event_type", "count", "alerts", "step"],
         )?;
         let answers = rows(
@@ -453,7 +460,24 @@ impl Store {
             "SELECT COUNT(*), COALESCE(SUM(topic='arivien/alerts/pending'),0) FROM alerts WHERE created_at>=?1 AND created_at<?2",
             &["all", "needed_answer"],
         )?;
-        Ok(serde_json::json!({"from": from, "to": to, "step": step, "rows": by_area, "answers": answers, "alerts": alerts.first()}))
+        let came_in = rows(
+            &format!(
+                "SELECT COUNT(DISTINCT CASE WHEN e.event_type IN ('person_entered','person_presence','unauthorized_presence','potential_concealment','loitering') THEN e.event_id END),
+                   COUNT(DISTINCT CASE WHEN e.event_type IN ('vehicle_entered','vehicle_dwell') THEN e.event_id END) FROM events e WHERE {span} AND e.zone IS NOT NULL"
+            ),
+            &["people", "vehicles"],
+        )?;
+        // The newest ones by name, also those that were too short to count.
+        let latest = rows(
+            &format!(
+                "SELECT e.event_key, {kind}, e.zone, e.camera, json_extract(e.payload,'$.label'), e.started_at, e.status='emitted', a.topic
+                 FROM events e LEFT JOIN alerts a USING(event_key) WHERE {time} AND {once} ORDER BY e.started_at DESC LIMIT 30"
+            ),
+            &["event", "event_type", "area", "camera", "label", "started_at", "counted", "topic"],
+        )?;
+        Ok(
+            serde_json::json!({"from": from, "to": to, "step": step, "rows": by_area, "answers": answers, "alerts": alerts.first(), "came_in": came_in.first(), "latest": latest}),
+        )
     }
 
     /// Every event of a time span with its decision and answer, oldest first.

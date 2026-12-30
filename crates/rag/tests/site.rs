@@ -306,6 +306,62 @@ fn a_kind_of_area_that_is_not_there_is_no_thing_that_was_seen() {
     assert!(a.reason == Some("no_area") && a.answer.contains("no restricted area"), "{}", a.answer);
 }
 
+/// UI report of 30 December: "how many alerts" was answered with "I found no stored event".
+#[test]
+fn how_many_alerts_is_answered_with_a_number() {
+    let b = built();
+    for question in [
+        "how many alerts",
+        "How many alerts did we get so far?",
+        "number of alarms",
+        "total alerts",
+        "how many incidents are there",
+        "how many alerts today",
+        "show me all alerts",
+        "how many alerts are waiting?",
+        "how many events",
+    ] {
+        let a = b.ask(question);
+        let n = if question.contains("waiting") { 0 } else { 3 };
+        assert_eq!((a.route, a.citations.len()), (Route::Structured, n), "{question}: {}", a.answer);
+        assert!(a.answer.starts_with(if n > 0 { "3 alerts" } else { "0. No alert" }), "{question}: {}", a.answer);
+    }
+    assert!(b.ask("how many alerts").answer.starts_with("3 alerts, 3 of them today, newest first:"));
+}
+
+/// The same number as in the reports: everybody who came into an area and stayed long enough.
+#[test]
+fn how_many_people_came_in_counts_those_without_an_alert_too() {
+    let b = built();
+    let store = Store::open(b._dir.path().join("s.db")).unwrap();
+    // One stood in the store, one was too short, one was outside, and e0 was reported later.
+    for (id, zone, seconds) in [("q1", json!("stock_room"), 9.0), ("q2", json!("stock_room"), 2.0), ("q3", Value::Null, 9.0), ("e0", json!("stock_room"), 6.0)]
+    {
+        let e: NormalizedEvent = serde_json::from_value(json!({"event_id": id, "trace_id": "t", "event_type": "person_presence", "status": "emitted", "lifecycle": "end", "camera": "dock",
+            "zone": zone, "label": "person", "score": 0.9, "started_at": NOW - 600.0, "duration_s": seconds, "semantics_version": "", "redacted_snapshot_ref": null}))
+        .unwrap();
+        let d = serde_json::from_value(
+            json!({"event_id": id, "event_type": e.event_type, "trace_id": "t", "decision": "suppress", "reason": "actionable_type: person", "rules": [],
+            "pii_actions": [], "semantics_version": "", "shacl_report_id": null, "decided_at": e.started_at}),
+        )
+        .unwrap();
+        store.save_event(&e).unwrap();
+        store.save_decision(&e, &d).unwrap();
+    }
+    let indexer =
+        Indexer { index: &b.index, semantics: &b.semantics, graph: b.validator.graph(), embedder: &HashEmbedder, multi_representation: true, summaries: true };
+    indexer.events(&rusqlite::Connection::open(b._dir.path().join("s.db")).unwrap(), None).unwrap();
+    let a = b.ask("How many people came in today?");
+    assert!(a.answer.starts_with("3 events, and 1 more without an alert, newest first:"), "{}", a.answer);
+}
+
+#[test]
+fn no_alert_yet_is_the_number_zero() {
+    let b = built_with(Semantics::load(format!("{ROOT}/semantics")).unwrap(), 0);
+    let a = b.ask("how many alerts");
+    assert!(a.answer.starts_with("0. No alert is stored."), "{}", a.answer);
+}
+
 #[test]
 fn may_is_a_month_too() {
     let b = built();

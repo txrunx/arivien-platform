@@ -181,6 +181,12 @@ One object counts once for each visit that the camera can follow. Somebody who l
 comes back counts again, and somebody who walks through two counted areas counts in one of them. Use
 the numbers to compare hours and days, not as an exact count of visitors.
 
+The reports refresh by themselves: "Today" every five seconds, longer spans every 30. "People came in"
+counts everybody who stayed at least five seconds in one of your areas, whatever the area is for.
+"Last seen" lists the newest visits by name, also those that were too short to count and people
+outside every area. "How many alerts?" and "How many people came in today?" on the page Ask use the
+same numbers; a new event can be asked for after about ten seconds.
+
 ## 7.9 How a change is applied
 
 1. The server checks every field. A wrong one is marked on the page.

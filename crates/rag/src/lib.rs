@@ -9,7 +9,7 @@ pub mod text;
 
 use chrono::{DateTime, Utc};
 use event_store::semantics::Semantics;
-use index::{local, Chunk, Filter, Index};
+use index::{local, midnight, Chunk, Filter, Index};
 use question::{within, Question};
 use semantic_validator::graph::Graph;
 use serde::{Deserialize, Serialize};
@@ -311,7 +311,7 @@ impl Engine<'_> {
                 score: *score,
             })
             .collect();
-        let mut answer = write(&q, &kept, found.total);
+        let mut answer = write(&q, &kept, found.total, &self.besides(&q, &query.filters, limit, now).map_err(|e| e.to_string())?);
         if wider {
             answer += &format!("\n{}", self.config.sentence("called_car", &[]));
         }
@@ -325,6 +325,27 @@ impl Engine<'_> {
         Ok(RagAnswer { answer, citations, route: q.route, abstained: false, reason: None, budget_used: used, by_model: None })
     }
 
+    /// What belongs next to a number: how many alerts are from today, or how many people the
+    /// reports count that led to no alert.
+    fn besides(&self, q: &Question, extra: &RagFilters, limit: RagBudget, now: f64) -> rusqlite::Result<String> {
+        if q.route != Route::Structured || q.answered.is_some() {
+            return Ok(String::new());
+        }
+        let f = self.filter(q, extra);
+        if q.alerts && f.range.is_none() {
+            let tz = self.semantics.timezone();
+            let range = Some((midnight(local(now, tz).date_naive(), tz), now));
+            return Ok(format!(", {} of them today", self.listed(q, &Filter { range, ..f }, limit)?.total));
+        }
+        if !q.count || q.alerts || q.event_types.is_some() || q.labels.is_empty() {
+            return Ok(String::new());
+        }
+        // Counted like in the reports: long enough, and inside an area.
+        let long = |c: &Chunk| self.semantics.enough_evidence(c.ends.unwrap_or_default() - c.starts.unwrap_or_default());
+        let quiet = self.silent(q, extra)?.iter().filter(|c| c.zone.is_some() && long(c)).count();
+        Ok(if quiet > 0 { format!(", and {quiet} more without an alert") } else { String::new() })
+    }
+
     /// What was looked for, in words: an answer "nothing" is worth little without it.
     fn wanted(&self, q: &Question, f: &Filter) -> String {
         let plain = |x: &str| self.semantics.called(x);
@@ -332,6 +353,7 @@ impl Engine<'_> {
         let things = q.labels.iter().map(|l| self.semantics.glossary.labels(l).first().cloned().unwrap_or_else(|| l.to_lowercase()));
         let things = things.collect::<Vec<_>>().join(" or ");
         let mut out = match (things.is_empty(), kinds.is_empty()) {
+            (true, true) if q.alerts => "alert".to_string(),
             (true, true) => "event".to_string(),
             (true, false) => kinds,
             (false, true) => things,
@@ -391,6 +413,14 @@ impl Engine<'_> {
         let mut all = self.index.quiet(&f)?;
         all.retain(|c| wanted.is_empty() || c.label.as_deref().and_then(|l| g.resolve(l)).is_some_and(|c| wanted.iter().any(|w| g.is_a(c, w))));
         all.retain(|c| q.clock.is_none_or(|h| c.starts.is_some_and(|s| within(s, h, self.semantics.timezone()))));
+        // Somebody who only came in first and was reported later is not "without an alert".
+        let id = |c: &Chunk| c.ref_id.split(':').next().unwrap_or_default().to_string();
+        let only_there = |c: &Chunk| c.event_type.as_deref() == Some("person_presence");
+        if all.iter().any(only_there) {
+            let events = self.index.list(&Filter { site: f.site.clone(), kinds: vec!["event".into()], ..Default::default() })?;
+            let named: BTreeSet<String> = events.iter().chain(all.iter().filter(|c| !only_there(c))).map(id).collect();
+            all.retain(|c| !only_there(c) || !named.contains(&id(c)));
+        }
         Ok(all)
     }
 
@@ -773,17 +803,18 @@ fn times(n: usize) -> String {
 /// The answer is the evidence, word for word, with its reference. Nothing is added but the
 /// number of events. SEAM (language model): a local model may write this instead, and
 /// every sentence must keep its reference.
-fn write(q: &Question, kept: &[(f32, Chunk)], total: usize) -> String {
+fn write(q: &Question, kept: &[(f32, Chunk)], total: usize, besides: &str) -> String {
     let line = |c: &Chunk| format!("{} [{}]", c.text, c.ref_id);
     let events = kept.iter().filter(|(_, c)| c.kind == "event").count();
     let mut out: Vec<String> = kept.iter().filter(|(_, c)| c.kind != "event").map(|(_, c)| line(c)).collect();
     if events > 0 && matches!(q.route, Route::Structured | Route::Graph) {
         let cameras: BTreeSet<_> = kept.iter().filter_map(|(_, c)| c.camera.as_deref()).collect();
         let on = if cameras.len() > 1 { format!(" on the cameras {}", cameras.into_iter().collect::<Vec<_>>().join(", ")) } else { String::new() };
+        let what = if q.alerts { "alert" } else { "event" };
         out.push(match (total, events) {
-            (1, _) => "1 event:".into(),
-            (t, e) if t == e => format!("{t} events{on}, newest first:"),
-            (t, e) => format!("{t} events. The newest {e}{on}:"),
+            (1, _) => format!("1 {what}{besides}:"),
+            (t, e) if t == e => format!("{t} {what}s{on}{besides}, newest first:"),
+            (t, e) => format!("{t} {what}s{besides}. The newest {e}{on}:"),
         });
     }
     out.extend(kept.iter().filter(|(_, c)| c.kind == "event").map(|(_, c)| format!("- {}", line(c))));

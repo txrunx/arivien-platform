@@ -123,8 +123,15 @@ fn an_empty_answer_says_what_was_looked_for() {
 fn an_empty_answer_names_what_else_is_stored() {
     let b = built();
     let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let wait = ask("How much loitering was there in the stock room this month?");
+    assert!(wait.abstained && wait.answer.starts_with("No ") && wait.answer.contains("stored for the rest of your question"), "{}", wait.answer);
+    // Who was in a closed area came in too.
     let came = ask("How many people came in yesterday?");
-    assert!(came.abstained && came.answer.starts_with("0. No ") && came.answer.contains("stored for the rest of your question"), "{}", came.answer);
+    assert!(
+        !came.abstained && came.answer.starts_with("2 events, newest first") && came.citations.iter().all(|c| c.snippet.contains("person")),
+        "{}",
+        came.answer
+    );
     let what = ask("Which camera is active?");
     assert!(what.abstained && what.answer.contains("for example"), "{}", what.answer);
 }

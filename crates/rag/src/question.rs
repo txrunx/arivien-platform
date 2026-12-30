@@ -34,6 +34,8 @@ pub struct Question {
     pub now: bool,
     /// Asks for the cameras and areas themselves
     pub setup: bool,
+    /// Asks for the alerts themselves: "how many alerts", "any alarms today"
+    pub alerts: bool,
     /// Asks for what led to no alert
     pub quiet: bool,
     /// Asked for what is beside an area, but nobody told Arivien what is beside it
@@ -72,6 +74,12 @@ const ANSWERED: [(&str, &str); 18] = [
     ("unanswered", "waits for an answer"),
     ("open alerts", "waits for an answer"),
 ];
+
+/// Every event that is kept for questions was an alert.
+const ALERTS: [&str; 10] = ["alert", "alerts", "alarm", "alarms", "incident", "incidents", "notification", "notifications", "event", "events"];
+/// Says nothing more about them: "how many alerts did we get so far"
+const GOT: [&str; 15] =
+    ["get", "got", "getting", "receive", "received", "far", "so", "new", "stored", "sent", "raised", "triggered", "reported", "occurred", "exist"];
 
 struct Words {
     all: Vec<String>,
@@ -624,6 +632,24 @@ impl Question {
         q.concepts = concepts;
         q.rest = rest.into_iter().filter(|w| !is_stop(w) && w != "may" && w.parse::<f64>().is_err()).collect();
         q.looks = q.rest.iter().filter(|w| c.words.looks.iter().any(|l| stem(l) == stem(w))).cloned().collect();
+        // "How many people came in" means everybody, also those who came in where nobody may be.
+        for (came, thing) in [("PersonEntered", "Person"), ("VehicleEntered", "Vehicle")] {
+            let only = event_type(came).map(|t| BTreeSet::from([t]));
+            if only.is_some() && q.event_types == only && !document {
+                q.event_types = None;
+                q.labels.insert(thing.into());
+            }
+        }
+        q.alerts = !document && !setup && !q.quiet && q.words.iter().any(|w| ALERTS.contains(&w.as_str()));
+        if q.alerts {
+            q.rest.retain(|w| !ALERTS.contains(&w.as_str()) && !GOT.contains(&w.as_str()));
+            // "How many alerts are waiting", and not "how many trucks are waiting"
+            let open = |w: &String| ["waiting", "wait", "open", "pending", "left"].contains(&w.as_str());
+            if q.answered.is_none() && q.labels.is_empty() && q.rest.iter().any(open) {
+                q.rest.retain(|w| !open(w));
+                q.answered = Some("waits for an answer");
+            }
+        }
         // "Trucks that waited" is one kind of event.
         let vehicles = !q.labels.is_empty() && q.labels.iter().all(|l| s.glossary.is_a(l, "Vehicle"));
         if vehicles && q.event_types.is_none() && !document {
@@ -651,6 +677,7 @@ impl Question {
             || !q.labels.is_empty()
             || q.answered.is_some()
             || q.quiet
+            || q.alerts && q.rest.is_empty()
             || q.no_area.is_some();
         // "Which cameras saw a truck" asks for events, "which cameras look for trucks" does not.
         let looks = q.words.iter().any(|w| ["look", "looks", "watch", "watches"].contains(&w.as_str()));

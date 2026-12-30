@@ -305,21 +305,37 @@ pages.alerts=(box,list='waiting',id)=>{
 
 // ---- overview ----
 pages['']=async box=>{
-  const [w,i]=await Promise.all([api('/api/waiting'),api('/api/information')]);alerts=w;menu();
-  const start=new Date();start.setHours(0,0,0,0);
-  const day=await api(`/api/report?from=${start/1000}&to=${start/1000+86400}&step=86400`).catch(()=>null);
-  const sum=f=>(day?.rows||[]).filter(f).reduce((n,r)=>n+r.count,0);
-  const live=site.cameras.filter(c=>status.cameras?.[c.id]==='live').length,all=site.cameras.filter(c=>c.enabled).length;
-  const tile=(n,text,href,cls)=>h('a',{class:'tile '+(cls||''),href},h('b',{class:'num'},n),h('span',{},text));
-  const phone={ok:'On',off:'Off',failing:'Fails',unfinished:'Not finished'}[status.phone?.state]||'Off';
-  const grid=h('div',{class:'cams'},site.cameras.slice(0,6).map(c=>camera(c,{areas:localStorage.areas!=='0'})));
-  const latest=[...w.alerts,...i.alerts].sort((a,b)=>b.alert.created_at-a.alert.created_at).slice(0,6);
-  box.append(head('Overview',(site.site?site.site+'. ':'')+(w.waiting?many(w.waiting,'alert needs','alerts need')+' an answer.':'Everything is quiet.')),checklist(),heldNote(w)||'',
-    status.phone?.state==='failing'?h('p',{class:'note bad'},'Phone messages do not arrive. '+status.phone.error):'',
-    h('div',{class:'tiles'},tile(w.waiting,'Need your answer','#/alerts',w.waiting&&'hot'),tile(live+' of '+all,'Cameras live','#/live',live<all&&'bad'),tile(sum(r=>r.event_type==='person_entered'),'People came in today','#/reports'),tile(day?.alerts?.all??0,'Alerts today','#/reports'),tile(phone,'Phone alerts',isAdmin()?'#/setup/phone':'#/')),
-    h('div',{class:'cols'},h('div',{},site.cameras.length?grid:noCameras()),h('div',{class:'panel'},h('h2',{},'Latest alerts'),h('div',{class:'list'},latest.map(x=>item(x,'#/alerts/'+(x.alert.requires_human_approval?'waiting':'information')+'/'+encodeURIComponent(x.alert.alert_id)))),!latest.length&&h('p',{class:'soft'},'No alert yet. When a camera sees something in an area, it appears here.'))));
-  let before=w.waiting;const timer=setInterval(()=>{if(alerts.waiting!==before&&!$('dialog').open){before=alerts.waiting;route()}},2000);leave=()=>clearInterval(timer);
+  const top=h('div'),now=h('div',{class:'panel'}),grid=h('div',{class:'cams'},site.cameras.slice(0,6).map(c=>camera(c,{areas:localStorage.areas!=='0'})));let first=true;
+  leave=fresh(async()=>{
+    const start=new Date();start.setHours(0,0,0,0);
+    const [w,i,day]=await Promise.all([api('/api/waiting'),api('/api/information'),api(`/api/report?from=${start/1000}&to=${start/1000+86400}&step=86400`).catch(()=>null)]);alerts=w;
+    return {w,i,day,cameras:status.cameras,phone:status.phone,minute:Math.floor(Date.now()/60000)};
+  },({w,i,day})=>{
+    menu();
+    const live=site.cameras.filter(c=>status.cameras?.[c.id]==='live').length,all=site.cameras.filter(c=>c.enabled).length;
+    const tile=(n,text,href,cls)=>h('a',{class:'tile '+(cls||''),href},h('b',{class:'num'},n),h('span',{},text));
+    const phone={ok:'On',off:'Off',failing:'Fails',unfinished:'Not finished'}[status.phone?.state]||'Off';
+    const latest=[...w.alerts,...i.alerts].sort((a,b)=>b.alert.created_at-a.alert.created_at).slice(0,6);
+    top.replaceChildren(...[head('Overview',(site.site?site.site+'. ':'')+(w.waiting?many(w.waiting,'alert needs','alerts need')+' an answer.':'Everything is quiet.')),checklist(),heldNote(w)||'',
+      status.phone?.state==='failing'?h('p',{class:'note bad'},'Phone messages do not arrive. '+status.phone.error):'',
+      h('div',{class:'tiles'},tile(w.waiting,'Need your answer','#/alerts',w.waiting&&'hot'),tile(live+' of '+all,'Cameras live','#/live',live<all&&'bad'),tile(day?.came_in?.people??0,'People came in today','#/reports'),tile(day?.alerts?.all??0,'Alerts today','#/reports'),tile(phone,'Phone alerts',isAdmin()?'#/setup/phone':'#/'))]);
+    now.replaceChildren(h('h2',{},'Latest alerts'),h('div',{class:'list'},latest.map(x=>item(x,'#/alerts/'+(x.alert.requires_human_approval?'waiting':'information')+'/'+encodeURIComponent(x.alert.alert_id)))),latest.length?'':h('p',{class:'soft'},'No alert yet. When a camera sees something in an area, it appears here.'));
+    if(first){first=false;box.append(top,h('div',{class:'cols'},h('div',{},site.cameras.length?grid:noCameras()),now))}
+  });
+  return leave.ready;
 };
+/** Loads again and again, and draws only when something changed. Returns how to stop it; `ready` is the first time. */
+function fresh(load,draw,every=5000){
+  let shown='',stop=false,busy=false;
+  const once=async first=>{
+    if(busy||!first&&(document.hidden||$('dialog')?.open))return;busy=true;
+    try{const d=await load(),now=JSON.stringify(d);if(!stop&&now!==shown){draw(d);shown=now}}
+    catch(e){if(first)throw e}   // later the page keeps what it shows, and pulse() says why
+    finally{busy=false}
+  };
+  const timer=setInterval(once,every),end=()=>{stop=true;clearInterval(timer)};
+  end.ready=once(true).catch(e=>{end();throw e});return end;
+}
 function checklist(){
   if(!isAdmin())return '';
   const areas=site.cameras.some(c=>c.areas.length),steps=[
@@ -334,7 +350,7 @@ function checklist(){
 }
 
 // ---- reports ----
-const kinds={unauthorized_presence:'Person in a closed area',potential_concealment:'Long stay at valuable goods',loitering:'Person stays for a long time',vehicle_dwell:'Vehicle waits',person_entered:'Person came in',vehicle_entered:'Vehicle came in',object_entered:'Animal or object seen'};
+const kinds={unauthorized_presence:'Person in a closed area',potential_concealment:'Long stay at valuable goods',loitering:'Person stays for a long time',vehicle_dwell:'Vehicle waits',person_entered:'Person came in',vehicle_entered:'Vehicle came in',object_entered:'Animal or object seen',person_presence:'Person seen'};
 function bars(values,label,unit,W){
   const H=210,left=34,foot=22,top=10,max=Math.max(...values),nice=[1,2,4,5,10,20,40,50,100,200,400,500,1000,2000,5000,10000,20000,50000,100000].find(n=>n>=max)||max,w=(W-left)/values.length,y=v=>top+(H-foot-top)*(1-v/nice);
   const tip=h('div',{class:'tipbox',hidden:true}),box=h('div',{class:'chart'});
@@ -350,24 +366,44 @@ function bars(values,label,unit,W){
   });
   box.append(s,tip);return box;
 }
+/** One line of the list: [what, where] */
+function seen(x){
+  const person=x.label==='person',short=!x.counted;
+  const what=x.event_type==='person_presence'?'Person seen':short&&person?'Person came in':short&&/^vehicle/.test(x.event_type)?'Vehicle came in':kinds[x.event_type]||upper(plain(x.label))+' seen';
+  return [what,(x.area?areaName(x.area):'Outside your areas')+', '+cameraName(x.camera)];
+}
+const spanDays={today:[0,1],yesterday:[-1,0],week:[-6,1],month:[-29,1]};
 pages.reports=async(box,span='today')=>{
-  const spans={today:['Today',0,1],yesterday:['Yesterday',-1,0],week:['7 days',-6,1],month:['30 days',-29,1]};if(!spans[span])span='today';
+  const spans={today:'Today',yesterday:'Yesterday',week:'7 days',month:'30 days'};if(!spans[span])span='today';
   const at=n=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+n);return d/1000};
-  const [,a,b]=spans[span],from=at(a),to=at(b),hourly=b-a===1,step=hourly?3600:86400,n=Math.round((to-from)/step);
-  const d=await api(`/api/report?from=${from}&to=${to}&step=${step}`);
-  const total=f=>d.rows.filter(f).reduce((x,r)=>x+r.count,0),steps=f=>{const v=Array(n).fill(0);d.rows.filter(f).forEach(r=>{if(r.step<n)v[r.step]+=r.count});return v};
-  const label=(i,short)=>{const t=new Date((from+i*step)*1000);return hourly?(short?String(t.getHours()).padStart(2,'0'):t.getHours()+':00 to '+(t.getHours()+1)+':00'):t.toLocaleDateString([],{day:'numeric',month:short?'numeric':'short'})};
-  const real=d.answers.find(x=>x.verdict==='approved')?.count||0,wrong=d.answers.find(x=>x.verdict==='rejected')?.count||0,secs=d.answers.reduce((x,r)=>x+r.count*r.seconds,0)/(real+wrong);
-  const tile=(v,t)=>h('div',{class:'tile'},h('b',{class:'num'},v),h('span',{},t));
-  const areas=[...new Set(d.rows.map(r=>r.area))],names=['',...areas];
-  const chart=h('div'),pick=h('select',{'aria-label':'Area',onchange:()=>draw(pick.value)},names.map(x=>h('option',{value:x||''},x?areaName(x):'All areas')));pick.style.width='auto';
-  const draw=area=>{const v=steps(r=>!area||r.area===area);chart.replaceChildren(Math.max(...v)?bars(v,label,'Events',Math.max(280,chart.clientWidth||900)):h('div',{class:'empty'},h('b',{},'Nothing in this time'),'When cameras see something in an area, the numbers appear here.'))};
-  box.append(head('Reports','What the cameras saw in your areas',h('div',{class:'seg',role:'group','aria-label':'Time'},Object.entries(spans).map(([k,v])=>h('button',{type:'button','aria-pressed':String(k===span),onclick:()=>location.hash='#/reports/'+k},v[0]))),h('a',{class:'btn',href:`/api/report.csv?from=${from}&to=${to}`,download:`arivien-${span}.csv`},'Download for Excel')),
-    h('div',{class:'tiles'},tile(total(r=>r.event_type==='person_entered'),'People came in'),tile(total(r=>r.event_type==='vehicle_entered'),'Vehicles came in'),tile(d.alerts.all,'Alerts'),tile(real+wrong?Math.round(100*wrong/(real+wrong))+'%':'-','False alarms'),tile(real+wrong?stay(secs):'-','Time to an answer')),
-    h('section',{class:'panel'},h('div',{class:'head'},h('div',{},h('h2',{},hourly?'Events in each hour':'Events on each day')),pick),chart),
-    h('section',{class:'panel'},h('h2',{},'Areas'),d.rows.length?h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'Area'),h('th',{},'What'),h('th',{class:'num'},'Seen'),h('th',{class:'num'},'Alerts'))),h('tbody',{},areas.flatMap(x=>Object.keys(kinds).map(k=>[x,k,d.rows.filter(r=>r.area===x&&r.event_type===k)])).filter(r=>r[2].length).map(([x,k,r])=>h('tr',{},h('td',{},areaName(x)),h('td',{},kinds[k]),h('td',{class:'num'},r.reduce((s,y)=>s+y.count,0)),h('td',{class:'num'},r.reduce((s,y)=>s+y.alerts,0))))))):h('p',{class:'soft'},'Nothing yet.'),
-      h('p',{class:'hint'},'One person or vehicle counts once for each visit that the camera can follow. Somebody who leaves the picture and comes back counts again.')));
-  let width=0;const fit=new ResizeObserver(()=>{if(chart.clientWidth!==width){width=chart.clientWidth;draw(pick.value)}});fit.observe(chart);leave=()=>fit.disconnect();draw('');
+  const [a,b]=spanDays[span],hourly=b-a===1,step=hourly?3600:86400;
+  const save=h('a',{class:'btn',download:`arivien-${span}.csv`},'Download for Excel'),body=h('div');let area='',redraw=()=>{},width=0,first=true;
+  const chart=h('div');
+  const show=d=>{
+    const n=Math.round((d.to-d.from)/step),steps=f=>{const v=Array(n).fill(0);d.rows.filter(f).forEach(r=>{if(r.step<n)v[r.step]+=r.count});return v};
+    save.href=`/api/report.csv?from=${d.from}&to=${d.to}`;
+    const label=(i,short)=>{const t=new Date((d.from+i*step)*1000);return hourly?(short?String(t.getHours()).padStart(2,'0'):t.getHours()+':00 to '+(t.getHours()+1)+':00'):t.toLocaleDateString([],{day:'numeric',month:short?'numeric':'short'})};
+    const real=d.answers.find(x=>x.verdict==='approved')?.count||0,wrong=d.answers.find(x=>x.verdict==='rejected')?.count||0,secs=d.answers.reduce((x,r)=>x+r.count*r.seconds,0)/(real+wrong);
+    const tile=(v,t)=>h('div',{class:'tile'},h('b',{class:'num'},v),h('span',{},t));
+    // null: seen, but outside every area. It has its own line and is not in the numbers of the areas.
+    const areas=[...new Set(d.rows.map(r=>r.area))].sort((x,y)=>(x===null)-(y===null)),name=x=>x===null?'Outside your areas':areaName(x);
+    const key=x=>x===null?'-':x,pick=h('select',{'aria-label':'Area',onchange:()=>{area=pick.value;redraw()}},h('option',{value:''},'All areas'),areas.map(x=>h('option',{value:key(x)},name(x))));
+    pick.style.width='auto';if(!areas.some(x=>key(x)===area))area='';pick.value=area;
+    redraw=()=>{const v=steps(r=>area?key(r.area)===area:r.area!==null);chart.replaceChildren(Math.max(...v)?bars(v,label,'Events',Math.max(280,chart.clientWidth||900)):h('div',{class:'empty'},h('b',{},'Nothing in this time'),'When cameras see something in an area, the numbers appear here.'))};
+    const drawn=site.cameras.some(c=>c.areas.length);
+    body.replaceChildren(...[
+      !drawn&&h('p',{class:'note'},'No area is drawn yet, so nobody can come in. ',isAdmin()?h('a',{href:'#/setup/areas'},'Draw the first area'):'An administrator can draw one.'),
+      h('div',{class:'tiles'},tile(d.came_in.people,'People came in'),tile(d.came_in.vehicles,'Vehicles came in'),tile(d.alerts.all,'Alerts'),tile(real+wrong?Math.round(100*wrong/(real+wrong))+'%':'-','False alarms'),tile(real+wrong?stay(secs):'-','Time to an answer')),
+      h('section',{class:'panel'},h('div',{class:'head'},h('div',{},h('h2',{},hourly?'Events in each hour':'Events on each day')),pick),chart),
+      h('section',{class:'panel'},h('h2',{},'Last seen'),d.latest.length?h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'When'),h('th',{},'What'),h('th',{},'Where'),h('th',{},''))),h('tbody',{},d.latest.map(x=>{const [what,place]=seen(x);return h('tr',{},h('td',{},new Date(x.started_at*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'})),h('td',{},what),h('td',{},place),h('td',{},x.topic?pill('Alert','warn'):x.counted?'':pill('Too short to count')))})))):h('p',{class:'soft'},'Nothing yet. A person appears here a few seconds after coming in.')),
+      h('section',{class:'panel'},h('h2',{},'Areas'),d.rows.length?h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'Area'),h('th',{},'What'),h('th',{class:'num'},'Seen'),h('th',{class:'num'},'Alerts'))),h('tbody',{},areas.flatMap(x=>Object.keys(kinds).map(k=>[x,k,d.rows.filter(r=>r.area===x&&r.event_type===k)])).filter(r=>r[2].length).map(([x,k,r])=>h('tr',{},h('td',{},name(x)),h('td',{},kinds[k]),h('td',{class:'num'},r.reduce((s,y)=>s+y.count,0)),h('td',{class:'num'},r.reduce((s,y)=>s+y.alerts,0))))))):h('p',{class:'soft'},'Nothing yet.'),
+        h('p',{class:'hint'},'One person or vehicle counts once for each visit that the camera can follow. Somebody who leaves the picture and comes back counts again. "People came in" counts everybody who was in one of your areas.'))].filter(Boolean));
+    if(first){first=false;box.append(head('Reports','What the cameras saw in your areas',h('div',{class:'seg',role:'group','aria-label':'Time'},Object.entries(spans).map(([k,v])=>h('button',{type:'button','aria-pressed':String(k===span),onclick:()=>location.hash='#/reports/'+k},v))),save),body)}
+    redraw();
+  };
+  const fit=new ResizeObserver(()=>{if(chart.clientWidth!==width){width=chart.clientWidth;redraw()}});fit.observe(chart);
+  const stop=fresh(()=>api(`/api/report?from=${at(a)}&to=${at(b)}&step=${step}`),show,span==='today'?5000:30000);
+  leave=()=>{stop();fit.disconnect()};return stop.ready;
 };
 
 // ---- questions ----
@@ -386,7 +422,7 @@ pages.ask=box=>{
     }catch(e){c.lastChild.textContent=e.message}
     go.disabled=false;
   };
-  box.append(head('Ask','Questions about events, your cameras and areas, and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many vehicles waited today?','Which alerts were a false alarm?','Any intruder this week?','What was ignored today?','Which cameras are there?',site.cameras[0]&&'What does camera '+site.cameras[0].name+' look for?','Which areas are there?','What should I do when an alert comes?'].filter(Boolean).map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
+  box.append(head('Ask','Questions about events, your cameras and areas, and the rules of this place. Every answer names its source.'),h('form',{class:'ask',onsubmit:e=>{e.preventDefault();ask(q.value)}},q,go),h('div',{class:'chips'},['What happened last night?','How many alerts today?','How many people came in today?','How many vehicles waited today?','Which alerts were a false alarm?','Any intruder this week?','What was ignored today?','Which cameras are there?',site.cameras[0]&&'What does camera '+site.cameras[0].name+' look for?','Which areas are there?','What should I do when an alert comes?'].filter(Boolean).map(t=>h('button',{type:'button',onclick:()=>ask(t)},t))),h('br'),out);
 };
 
 pages.account=box=>{

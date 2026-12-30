@@ -71,3 +71,30 @@ test('BUG-05: an answer says what was saved and where the alert is now',()=>{
   const [title,text,good]=c.answered({verdict:'approved',ticket_error:'OPA is down'});
   assert.ok(!good&&/without a ticket/.test(title)&&/OPA is down/.test(text)&&/open the ticket there/.test(text));
 });
+
+const part=(from,to)=>{const app=file('app.js'),a=app.indexOf(from);assert.ok(a>0,from);return app.slice(a,app.indexOf(to,a))};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+
+test('Reports: what is new appears by itself, and nothing is drawn again without a reason',async()=>{
+  const c=vm.createContext({setInterval,clearInterval,document:{hidden:false},$:()=>null});vm.runInContext(part('function fresh(','function checklist'),c);
+  let n=1,down=false;const drawn=[],stop=c.fresh(async()=>{if(down)throw Error('gone');return {n}},d=>drawn.push(d.n),5);
+  await stop.ready;await pause(40);assert.deepEqual(drawn,[1]);
+  n=2;await pause(40);assert.deepEqual(drawn,[1,2]);
+  down=true;await pause(40);down=false;n=3;await pause(40);assert.deepEqual(drawn,[1,2,3],'goes on after the connection was away');
+  stop();n=4;await pause(40);assert.deepEqual(drawn,[1,2,3],'the page was left');
+});
+
+test('Reports: a page that does not load at first says so',async()=>{
+  const c=vm.createContext({setInterval,clearInterval,document:{hidden:false},$:()=>null});vm.runInContext(part('function fresh(','function checklist'),c);
+  await assert.rejects(c.fresh(async()=>{throw Error('no connection')},()=>{},5).ready,/no connection/);
+});
+
+test('Reports: a person who came in is called so',()=>{
+  const c=vm.createContext({areaName:x=>x,cameraName:x=>x,plain:x=>x,upper:x=>x});
+  vm.runInContext(part('const kinds=','function bars').replace('const kinds','var kinds')+part('function seen(','const spanDays'),c);
+  const seen=x=>JSON.parse(JSON.stringify(c.seen({label:'person',camera:'Door',area:'Hall',counted:1,...x})));
+  assert.deepEqual(seen({event_type:'person_entered'}),['Person came in','Hall, Door']);
+  assert.deepEqual(seen({event_type:'unauthorized_presence'}),['Person in a closed area','Hall, Door']);
+  assert.deepEqual(seen({event_type:'unauthorized_presence',counted:0}),['Person came in','Hall, Door']);
+  assert.deepEqual(seen({event_type:'person_presence',area:null}),['Person seen','Outside your areas, Door']);
+});
