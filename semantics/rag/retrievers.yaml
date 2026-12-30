@@ -1,6 +1,6 @@
 # How questions are answered. Every flag has a row in docs/00-coverage.md and a line in
 # the table that `make rag-eval` prints.
-version: "rag-1.0.0"
+version: "rag-1.1.0"
 
 budget:                       # the most that one question may use
   top_k: 5                    # sources in an answer
@@ -25,10 +25,12 @@ flags:
   token_level: false
 
 words:                        # they choose the way
-  document: [policy, policies, rule, rules, procedure, procedures, allowed, permitted, document, documents, handbook, contact, "opening hours", "closing time", holiday, holidays, keyholder, "what should", "how do", "who may", "who can", "when may", "when can", "may i", "phone number"]
+  document: [policy, policies, rule, rules, procedure, procedures, allowed, permitted, document, documents, handbook, contact, "opening hours", "closing time", holiday, holidays, keyholder, "what should", "how do", "who can", "when may", "when can", "may i", "phone number"]
   summary: [summary, summarize, summarise, overview, recap, "what happened", "anything happen", "anything happened", "what went on"]
   # About the cameras and areas themselves, answered from the settings page
   setup: ["which cameras", "what cameras", "how many cameras", "list cameras", "list the cameras", "list all cameras", "which areas", "what areas", "how many areas", "list areas", "list the areas", "list all areas", "which zones", "what zones", "look for", "looks for", "watch for", "watches for", "switched on", "switched off", "record video", "records video", "recording"]
   nearby: ["next to", near, nearby, beside, "close to", adjacent]
+  # What somebody wears and which colour something has: only a description of a picture knows it.
+  looks: [wear, wears, wearing, wore, worn, dressed, clothes, clothing, clothed, shirt, "t-shirt", jacket, coat, trousers, pants, jeans, dress, skirt, shoes, hat, cap, helmet, hoodie, uniform, glasses, beard, hair, tattoo, color, colour, colored, coloured, colors, colours, red, blue, green, yellow, black, white, brown, orange, pink, purple, grey, gray, tall, gender]
   # Arivien does not know these things and must not pretend to.
   private: [name, names, named, face, faces, plate, plates, identity, raw, payload, snapshot, password]

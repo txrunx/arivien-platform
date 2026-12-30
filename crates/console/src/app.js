@@ -192,13 +192,21 @@ function facts(rows){return h('dl',{class:'facts'},rows.filter(r=>r[1]).flatMap(
 const last=s=>s?plain(String(s).split(/[#/]/).pop()):'';
 function shot(a){
   const id=encodeURIComponent(eventId(a)),box=h('div',{class:'shot'}),row=h('div',{class:'row'});
+  let halt=null;
   const show=clear=>{
+    halt?.();halt=null;
     const img=h('img',{alt:(clear?'Clear':'Blurred')+' picture of what the camera saw',src:'/camera/'+(clear?'photo/':'blurred/')+id});
     img.onerror=()=>{if(clear){show(false);toast('There is no clear picture any more.')}else box.remove()};
     row.replaceChildren(h('button',{type:'button',class:'btn',onclick:()=>show(!clear)},clear?'Blur again':'Show clear picture'),cameraOf(a.camera)?.record?h('button',{type:'button',class:'btn',onclick:film},'Play video'):'');
     box.replaceChildren(img,row);
   };
-  const film=()=>{const v=h('video',{controls:true,autoplay:true,playsinline:true,src:'/camera/video/'+id});v.onerror=()=>{show(false);toast('There is no video of this moment.')};row.replaceChildren(h('button',{type:'button',class:'btn',onclick:()=>show(false)},'Back to the picture'));box.replaceChildren(v,row)};
+  const film=()=>{
+    const v=h('video',{controls:true,playsinline:true}),begun=a.started_at||a.created_at,[from,to]=around(begun,begun+(a.duration_s||0)+5,Date.now()/1000);
+    halt=play(v,a.camera,from,to,{bad:()=>{show(false);toast('There is no video of this moment.')}});
+    row.replaceChildren(h('button',{type:'button',class:'btn',onclick:()=>show(false)},'Back to the picture'));box.replaceChildren(v,row);
+    // Another alert was opened: nothing goes on loading behind it.
+    const gone=setInterval(()=>{if(!v.isConnected){clearInterval(gone);halt?.()}},1000);
+  };
   if(!a.picture)return '';show(false);return box;
 }
 // What the assistant wrote. The names of the settings page instead of ids, and no event number.
@@ -250,13 +258,24 @@ function answerForm(a,title,done){
   const give=(text,verdict,cls)=>h('button',{type:'button',class:'btn '+cls,'aria-label':text+': '+title,onclick:async()=>{
     if(Date.now()-since<500)return;   // a click that was meant for the alert before
     row.querySelectorAll('button').forEach(b=>b.disabled=true);
-    try{const said=await api('/api/decide',{alert_id:a.alert_id,verdict,note:note.value});toast(said.ticket_error?'Your answer is saved, but the ticket is not open yet: '+said.ticket_error:said.ticket?'Saved. Ticket '+said.ticket+' is open.':'Your answer is saved.');
-      // A ticket is work to do: show it, and do not only say so for some seconds.
-      if(said.ticket||said.ticket_error)location.hash='#/alerts/decided/'+encodeURIComponent(a.alert_id);else done(true)}
-    catch(e){toast('Your answer was not saved. '+e.message);if([404,409].includes(e.status))done(true);else row.querySelectorAll('button').forEach(b=>b.disabled=false)}
+    try{const said=await api('/api/decide',{alert_id:a.alert_id,verdict,note:note.value});done({alert:a,title,...said})}
+    catch(e){toast('Your answer was not saved. '+e.message);if([404,409].includes(e.status))done({});else row.querySelectorAll('button').forEach(b=>b.disabled=false)}
   }},text);
   row.append(give((a.actions_awaiting_approval||[]).includes('create_ticket')?'It is real, open ticket':'It is real','approved','go'),give('False alarm','rejected',''));
   return h('div',{class:'answer'},h('div',{class:'f'},h('label',{for:'note'},'Note, if you like'),note),row);
+}
+/** What became of an answer, in words: [title, text, is it good] */
+function answered(s){
+  const what=s.verdict==='approved'?'real':'a false alarm',moved='The alert is now under Answered.';
+  return s.ticket_error?['Saved as '+what+', without a ticket','The ticket is not open yet: '+s.ticket_error+'. '+moved+' You can open the ticket there.',false]
+    :[s.ticket?'Saved as '+what+'. Ticket '+s.ticket+' is open':'Saved as '+what,moved,true];
+}
+/** Stays until the person goes on: the next alert often looks just like the one before. */
+function answeredPanel(s,next,left){
+  const [title,text]=answered(s),go=next?link('Next alert','#/alerts/waiting/'+encodeURIComponent(next),'go','next'):null;
+  const box=h('div',{class:'panel detail said',role:'status',tabindex:-1},h('a',{class:'btn plain back',href:'#/alerts'},'Back to the list'),h('h2',{},title),h('p',{},s.title+', '+where(s.alert)+', '+clock(s.alert.started_at||s.alert.created_at)+'.'),h('p',{},text),
+    h('p',{class:'soft'},left?many(left,'more alert needs','more alerts need')+' an answer.':'Nothing else needs you.'),h('div',{class:'row'},go,link('Show it under Answered','#/alerts/decided/'+encodeURIComponent(s.alert.alert_id))));
+  return box;
 }
 const heldNote=d=>d.held?h('p',{class:'note bad'},many(d.held,'event')+' in the last 24 hours could not be judged and led to no alert: '+(heldWhy[d.held_reason]||plain(d.held_reason))+'.'):'';
 pages.alerts=(box,list='waiting',id)=>{
@@ -264,17 +283,22 @@ pages.alerts=(box,list='waiting',id)=>{
   const left=h('div',{class:'left'}),right=h('div',{class:'right'}),split=h('div',{class:'split'},left,right),items=h('div',{class:'list'}),held=h('div');
   const tabs=h('div',{class:'tabs',role:'tablist'},[['waiting','Needs you'],['decided','Answered'],['information','Information']].map(([k,t])=>h('button',{type:'button',role:'tab','aria-selected':String(k===list),onclick:()=>location.hash='#/alerts/'+k},t)));
   left.append(tabs,items);box.append(head('Alerts'),held,split);
-  let shown='',open='',stop=false;
+  let shown='',open='',stop=false,said=null;
   const load=async()=>{
     let d;try{d=await api('/api/'+list)}catch(e){if(!shown)items.replaceChildren(h('div',{class:'empty'},h('b',{},'No connection'),e.message));return}
     if(stop)return;alerts=d;menu();held.replaceChildren(heldNote(d));
-    const wide=matchMedia('(min-width:1181px)').matches,x=d.alerts.find(x=>x.alert.alert_id===id)||(!id&&wide?d.alerts[0]:null);
-    split.classList.toggle('open',!!id&&!!x);
+    const wide=matchMedia('(min-width:1181px)').matches,x=said?null:d.alerts.find(x=>x.alert.alert_id===id)||(!id&&wide?d.alerts[0]:null);
+    split.classList.toggle('open',!!said||!!id&&!!x);
     const now=JSON.stringify(d.alerts.map(x=>[x.alert.alert_id,x.answer,x.ticket]))+Math.floor(Date.now()/60000);
     if(now!==shown){shown=now;items.replaceChildren(...d.alerts.map(y=>item(y,'#/alerts/'+list+'/'+encodeURIComponent(y.alert.alert_id),y===x)));if(!d.alerts.length)items.append(h('div',{class:'panel empty'},h('b',{},nothing[list][0]),nothing[list][1]))}
+    if(said){
+      const key='said '+d.waiting;
+      if(key!==open){open=key;const p=answeredPanel(said,d.alerts.find(y=>y.alert.alert_id!==said.alert.alert_id)?.alert.alert_id,d.waiting);right.replaceChildren(p);right.hidden=false;p.focus({preventScroll:true})}
+      return;
+    }
     // The open alert is drawn again only when it changed: somebody may be typing a note.
     const key=x?JSON.stringify([x.alert.alert_id,x.answer,x.ticket]):'';
-    if(key!==open||!right.firstChild){open=key;right.replaceChildren(x?detail({...x,list},gone=>{id=gone?undefined:id;shown=open='';if(gone)history.replaceState(null,'','#/alerts/'+list);load()}):h('div',{class:'panel empty'},d.alerts.length?'Choose an alert.':'')) ;right.hidden=!x&&!d.alerts.length}
+    if(key!==open||!right.firstChild){open=key;right.replaceChildren(x?detail({...x,list},gone=>{said=gone?.alert?gone:null;id=gone?undefined:id;shown=open='';if(gone)history.replaceState(null,'','#/alerts/'+list);load()}):h('div',{class:'panel empty'},d.alerts.length?'Choose an alert.':'')) ;right.hidden=!x&&!d.alerts.length}
   };
   const timer=setInterval(load,5000);leave=()=>{stop=true;clearInterval(timer)};return load();
 };

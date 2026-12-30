@@ -126,6 +126,7 @@ dependencies = [
  "event-store",
  "hmac",
  "rusqlite",
+ "semantic-validator",
  "serde_json",
  "sha2",
  "tempfile",

@@ -478,6 +478,14 @@ impl Store {
         Ok(found.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
+    /// The version of the rules that found nothing wrong with this event when it came in.
+    /// Areas change later, what happened does not.
+    pub fn accepted_by(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        let sql = "SELECT report FROM shacl_reports WHERE event_key=?1 AND stage='event' AND conforms ORDER BY checked_at DESC LIMIT 1";
+        let report: Option<String> = self.db.query_row(sql, [key], |r| r.get(0)).optional()?;
+        Ok(report.map(|r| serde_json::from_str::<Value>(&r).unwrap_or_default()["arv:version"].as_str().unwrap_or("unknown").to_string()))
+    }
+
     /// The number of the ticket. A second call gives the same one.
     pub fn open_ticket(&self, key: &str, person: &str, title: &str) -> rusqlite::Result<i64> {
         self.db.execute("INSERT OR IGNORE INTO tickets(event_key, opened_at, opened_by, title) VALUES(?1,?2,?3,?4)", params![key, now(), person, title])?;

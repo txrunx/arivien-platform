@@ -38,6 +38,10 @@ pub struct Question {
     pub quiet: bool,
     /// Asked for what is beside an area, but nobody told Arivien what is beside it
     pub no_neighbours: bool,
+    /// Words about clothes and colours that nothing else explains
+    pub looks: Vec<String>,
+    /// A kind of area that this site does not have, as people call it
+    pub no_area: Option<String>,
     /// How an event was answered, as its text says it
     pub answered: Option<&'static str>,
 }
@@ -94,6 +98,28 @@ impl Words {
     fn get(&self, i: usize) -> &str {
         self.all.get(i).map_or("", String::as_str)
     }
+}
+
+/// "May I", "may enter", "can drivers unload": asks for a rule and not for what happened.
+/// "In may", "5 may", "may 2026" is the month and "may have been" a guess.
+fn asks_permission(w: &Words) -> bool {
+    let number = |i: usize| w.get(i).starts_with(|c: char| c.is_ascii_digit());
+    let may = (0..w.all.len()).any(|i| {
+        let before = i.checked_sub(1).map_or("", |b| w.get(b));
+        w.get(i) == "may"
+            && !["", "have", "and", "or", "to"].contains(&w.get(i + 1))
+            && !number(i + 1)
+            && !LINKS.contains(&before)
+            && before.parse::<f64>().is_err()
+            && !matches!(before, "last" | "this" | "next")
+            && !before.ends_with("th")
+    });
+    let does = |list: &[&str]| w.all.iter().any(|x| list.contains(&x.as_str()));
+    let begins = matches!((w.get(0), w.get(1)), ("can" | "could" | "must" | "should" | "shall", next) if !matches!(next, "you" | "be"))
+        || w.find("is it ok").or(w.find("is it okay")).or(w.find("is it fine")).is_some();
+    may || begins
+        && does(&["enter", "unload", "load", "park", "stay", "work", "go", "come", "open", "use", "leave", "smoke", "bring"])
+        && !does(&["see", "show", "find", "tell", "did", "was", "were", "have"])
 }
 
 /// "3am", "3 am", "15:00", "15" -> minutes of the day, and how many words that took.
@@ -263,7 +289,7 @@ impl Calendar {
             return self.weekend(false).map(|d| self.days(d, d + Days::new(2), 1));
         }
         let (date, n) = match (word, next) {
-            ("tonight", _) => return Some(self.part(self.today, "night", 1)?),
+            ("tonight", _) => return self.part(self.today, "night", 1),
             ("this", part) => return self.part(self.today, part, 2),
             ("last", "night" | "evening") => return self.part(self.today - day, next, 2),
             ("today", _) => (self.today, 1),
@@ -492,6 +518,7 @@ impl Question {
         let any = |w: &Words, list: &[String]| list.iter().any(|p| w.find(p).is_some());
         q.private = any(&w, &c.words.private);
         let (document, summary, setup) = (any(&w, &c.words.document), any(&w, &c.words.summary), any(&w, &c.words.setup));
+        let document = document || asks_permission(&w);
         q.count = COUNT.iter().any(|p| w.take(p).is_some());
         q.quiet = QUIET.iter().any(|p| w.take(p).is_some());
         q.answered = ANSWERED.iter().find(|(p, _)| w.take(p).is_some()).map(|(_, state)| *state);
@@ -566,6 +593,9 @@ impl Question {
             let of_class: Vec<_> = s.zones().filter(|(_, c)| zone_concept(c) == class).map(|(z, _)| z.to_string()).collect();
             if !of_class.is_empty() {
                 wide.extend(of_class);
+            } else if class.ends_with("Zone") {
+                // Not a thing that a camera can see: this place has no such area.
+                q.no_area = s.glossary.labels(class).first().cloned();
             } else if let Some(t) = event_type(concept) {
                 q.event_types.get_or_insert_default().insert(t);
             } else {
@@ -579,6 +609,9 @@ impl Question {
         if zones.is_empty() {
             zones = wide;
         }
+        if !zones.is_empty() || q.cameras.is_some() {
+            q.no_area = None;
+        }
         if nearby.is_some() && !zones.is_empty() {
             let id = |z: &str| format!("<{}>", event_store::gates::iri("zone", z));
             let around: BTreeSet<String> =
@@ -589,7 +622,8 @@ impl Question {
             q.zones = Some(zones);
         }
         q.concepts = concepts;
-        q.rest = rest.into_iter().filter(|w| !is_stop(w) && w.parse::<f64>().is_err()).collect();
+        q.rest = rest.into_iter().filter(|w| !is_stop(w) && w != "may" && w.parse::<f64>().is_err()).collect();
+        q.looks = q.rest.iter().filter(|w| c.words.looks.iter().any(|l| stem(l) == stem(w))).cloned().collect();
         // "Trucks that waited" is one kind of event.
         let vehicles = !q.labels.is_empty() && q.labels.iter().all(|l| s.glossary.is_a(l, "Vehicle"));
         if vehicles && q.event_types.is_none() && !document {
@@ -611,7 +645,13 @@ impl Question {
             }
         }
 
-        let narrow = q.zones.is_some() || q.cameras.is_some() || q.event_types.is_some() || !q.labels.is_empty() || q.answered.is_some() || q.quiet;
+        let narrow = q.zones.is_some()
+            || q.cameras.is_some()
+            || q.event_types.is_some()
+            || !q.labels.is_empty()
+            || q.answered.is_some()
+            || q.quiet
+            || q.no_area.is_some();
         // "Which cameras saw a truck" asks for events, "which cameras look for trucks" does not.
         let looks = q.words.iter().any(|w| ["look", "looks", "watch", "watches"].contains(&w.as_str()));
         let events = q.range.is_some() || q.clock.is_some() || q.answered.is_some() || q.quiet || !looks && (q.event_types.is_some() || !q.labels.is_empty());

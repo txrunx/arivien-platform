@@ -8,6 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - run: cargo fmt --all --check
+      - run: node --test tests/screen/*.mjs     # the decisions of the screen, no packages needed
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: cargo clippy --release --locked --all-targets -- -D warnings

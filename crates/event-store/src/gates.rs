@@ -24,6 +24,15 @@ impl ShaclReport {
         let messages = results.iter().filter_map(|r| r["sh:resultMessage"].as_str().map(String::from)).collect();
         Ok(Self { conforms, messages, report })
     }
+
+    /// The only objection is what kind of area it was: somebody has changed or removed the area.
+    /// An event without any area, or any other objection, is not meant.
+    pub fn only_the_area_changed(&self) -> bool {
+        let about_area = |r: &Value| {
+            r["sh:resultPath"]["@id"] == format!("{NS}occurredIn").as_str() && r["sh:sourceConstraintComponent"]["@id"] == "sh:ClassConstraintComponent"
+        };
+        !self.conforms && self.report["sh:result"].as_array().is_some_and(|all| !all.is_empty() && all.iter().all(about_area))
+    }
 }
 
 #[derive(Clone, Debug)]

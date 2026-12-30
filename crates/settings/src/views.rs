@@ -27,8 +27,11 @@ pub struct View {
     pub span: Option<(u64, u64)>,
 }
 
+/// What is seen, which one, and the part of a film
+type Look = (&'static str, String, Option<(u64, u64)>);
+
 /// What an address shows, or None when nothing clear is behind it.
-fn look(port: &str, path: &str) -> Option<(&'static str, String, Option<(u64, u64)>)> {
+fn look(port: &str, path: &str) -> Option<Look> {
     if port == "8444" {
         return Some(("recorder", String::new(), None));
     }

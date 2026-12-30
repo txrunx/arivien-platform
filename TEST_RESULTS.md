@@ -11,6 +11,31 @@ version 0.5. CI has to show that the Dockerfiles work. Clippy and `cargo audit` 
 **The camera was a public test photo that moves**, sent the way a webcam sends its pictures. No real
 network camera, phone, Telegram, Home Assistant or iPhone was here.
 
+## 30 December 2026, second report
+
+After a test report with five bugs, found in the commit 991ece3. Each one has tests of its own now. The
+images were made like those of 27 December: **not with the Dockerfiles**; CI builds those.
+
+| Bug | Cause | Test |
+|---|---|---|
+| 1. A recording grew while it played, and sightings looked alike | Ten minutes were asked for as one file, and such a file does not say how long it is | `tests/screen/screen.test.mjs`; in the browser against Frigate 0.18.4: 5 of 5 sightings start after 0.3 s with a fixed length of 15 to 19 s, a jump loads only the pieces near it |
+| 2. No ticket after the area was changed or removed | The check asked what kind of area it is today | `crates/console/tests/tickets.rs`, `make settings-test` |
+| 3. "wears" was read as "bear" | Repair of typing mistakes (gone since 29 December). Now it also says that clothes are not stored | `crates/rag/tests/site.rs`, `make rag-eval` |
+| 4. "may enter after closing?" found nothing | "After closing" was read as a thing that was seen | the same |
+| 5. After an answer the next alert came without a word | The page went on by itself | `tests/screen/screen.test.mjs`, tried in the browser |
+
+| What | Result |
+|---|---|
+| `cargo test --workspace`, `node --test tests/screen/*.mjs`, format | 306 and 7 passed, 0 failed |
+| `make acceptance`, `make settings-test`, `make backup-test`, `make smoke` | 61, 53, 8 and all passed |
+| `make policy-check`, `make shacl-check`, `make rag-eval` | 18 of 18; 36 cases, 0 wrong; 55 of 55 |
+| `make security` | 89 of 100, every must met |
+| Made-up plant on a running copy: its week of visits | 193 of 193 as expected |
+| The same: tickets after one area was changed and one removed with its camera | 29 of 29 answers right, a ticket for each of the 23 real ones |
+| The same: questions about clothes, rules, private things, events and nonsense | 104 of 104 |
+
+**Not tried:** a camera with H.265 and Safari. The recordings were a test picture, not a real camera.
+
 ## 30 December 2026
 
 After the test report of this day. On Windows 11 with Ubuntu in WSL2, on new throwaway copies. The images

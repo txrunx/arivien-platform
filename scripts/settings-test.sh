@@ -128,7 +128,7 @@ wait_text "Arivien says that Home Assistant is connected" 'as "$admin" GET /sett
 docker compose --profile dev exec -T home-stub mosquitto_sub -v -t 'arivien/#' -W 25 > "$dir/heard" 2>/dev/null &
 listener=$!
 sleep 1
-printf '%s\n' "$run-seven person test_store 7 $((now - 30)) 0.9 test_camera" "$run-nine person test_store 9 $((now - 90)) 0.9 test_camera" "$run-door person test_door 9 $((now - 200)) 0.9 test_camera" |
+printf '%s\n' "$run-old1 person test_store 9 $((now - 9000)) 0.9 test_camera" "$run-old2 person test_store 9 $((now - 6000)) 0.9 test_camera" "$run-seven person test_store 7 $((now - 30)) 0.9 test_camera" "$run-nine person test_store 9 $((now - 90)) 0.9 test_camera" "$run-door person test_door 9 $((now - 200)) 0.9 test_camera" "$run-again person test_store 9 $((now - 25)) 0.9 test_camera" |
   docker compose --profile core --profile dev run --rm -T --no-deps mock-camera past 2>/dev/null
 decision() { sql "SELECT decision FROM decisions WHERE event_id='$run-$1'"; }
 wait_text "9 seconds in an area with 8 are an alert" 'decision nine' pass
@@ -145,6 +145,16 @@ echo "PASS  the push service cannot read it"
 has "and gets the last alert" "$found" "Person in a closed area: Test store"
 kill $listener 2>/dev/null || true
 
+alert() { sql "SELECT payload FROM alerts WHERE event_key='$run-again:unauthorized_presence'"; }
+wait_text "what keeps coming back gets the offer of a ticket" alert '"actions_awaiting_approval":["create_ticket"]'
 has "a change can be taken back" "$(as "$admin" "{\"revision\":$((revision + 1))}" /settings/api/back)" "\"revision\":$((revision + 2))"
+
+# ---- a ticket for an alert whose area is gone ----
+wait_text "the area is gone from the rules" '$core logs --no-log-prefix --tail 5 arivien-semantic-validator' "+s$((revision + 2))"
+until [ "$(docker inspect -f '{{.State.Health.Status}}' "$($core ps -q arivien-semantic-validator)")" = healthy ]; do sleep 1; done
+answered=$(as "$admin" "{\"alert_id\":\"$run-again:unauthorized_presence\",\"verdict\":\"approved\",\"note\":\"\"}" /api/decide)
+has "it is real, open ticket: also when the area was removed meanwhile" "$answered" '"ticket":'
+case $answered in *ticket_error*) echo "FAIL  $answered"; exit 1 ;; esac
+sql "DELETE FROM tickets WHERE event_key LIKE '$run%'; DELETE FROM approvals WHERE event_key LIKE '$run%'"
 sql "DELETE FROM alerts WHERE event_key LIKE '$run%'; DELETE FROM decisions WHERE event_key LIKE '$run%'; DELETE FROM events WHERE event_key LIKE '$run%'"
 echo "SETTINGS TEST PASSED"

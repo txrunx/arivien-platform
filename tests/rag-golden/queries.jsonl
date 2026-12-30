@@ -50,3 +50,6 @@
 {"name": "near is no bear", "query": "Did anybody hang around too long near the entrance yesterday?", "filters": {}, "route": "graph", "expected": ["e05:loitering"], "abstain": false}
 {"name": "unanswerable: an area that nobody drew", "query": "What happened on the roof?", "filters": {}, "route": null, "expected": [], "abstain": true}
 {"name": "unanswerable: another month", "query": "How many people were in the stock room in November?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "document: may, without who", "query": "may enter after closing?", "filters": {}, "route": "document", "expected": ["doc:after-hours-policy#who-may-enter-after-closing"], "abstain": false}
+{"name": "unanswerable: clothes", "query": "the person wears which color shirt", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: a colour", "query": "Did a red car come yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}

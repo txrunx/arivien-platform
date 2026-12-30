@@ -165,7 +165,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Answer written by a language model | XC-3 | deferred | answers are the stored sentences themselves | An answer made of quotes cannot invent anything | After a larger model, only with a check of each sentence | `Engine::ask` |
 | Scope: no other site, checked by OPA | XC-3 | implemented | `policies/rego/retrieval_scope.rego`, `make rag-eval`, `make acceptance` | - | - | - |
 | Private data never indexed | XC-3 | implemented | test `nothing_private_is_in_the_index`, `make acceptance` | - | - | - |
-| Golden questions and `make rag-eval` | XC-3 | implemented | `tests/rag-golden/queries.jsonl`, 52 questions, CI | - | - | - |
+| Golden questions and `make rag-eval` | XC-3 | implemented | `tests/rag-golden/queries.jsonl`, 55 questions, CI | - | - | - |
 | Agent tools `search_events`, `search_history_summary`, `ask_site_docs` | XC-3 | implemented | `crates/harness/src/tools.rs`, `make smoke` | - | - | - |
 | Questions on the screen | XC-3 | implemented | tab "Ask" in `crates/console/src/app.js`, `make acceptance` | - | - | - |
 
@@ -238,7 +238,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Home Assistant | UI | partial | `crates/home`, `make settings-test` against a pretend broker | Not tried with a real Home Assistant. The connection is not encrypted | Connect a real one | `crates/home/src/lib.rs` |
 | Reports and a file for Excel | UI | implemented | `Store::report`, test `the_report_counts_and_the_spreadsheet_runs_no_formula` | - | - | - |
 | Live video in the browser | UI | partial | `crates/console/src/app.js`, `configs/caddy/Caddyfile`, tried by hand with a webcam stream | No network camera and no camera with H.265 was here | Try both at the first site | `crates/settings/src/render.rs` |
-| Recordings by day and time | UI | partial | `crates/console/src/film.js`, tried by hand with a webcam stream | The form for Safari was not tried | Open the page on an iPhone | `crates/console/src/film.js` |
+| Recordings by day and time | UI | partial | `crates/console/src/play.js`, `node --test tests/screen/*.mjs`, tried by hand with the recorder of Frigate | The form for Safari was not tried | Open the page on an iPhone | `crates/console/src/film.js` |
 | Animals and things as a rule of an area | UI | implemented | test `animals_and_things_count_only_where_somebody_asked_for_them` | - | - | - |
 | Questions about what gave no alert | UI | implemented | test `what_led_to_no_alert_is_found_only_when_somebody_asks_for_it`, `make settings-test` | - | - | - |
 | Blurred picture on the phone, number of a Telegram chat found | UI | partial | tests in `crates/notifier/src/lib.rs` against a pretend service | Never sent to a real phone or to Telegram | Connect a real phone | `crates/notifier/src/lib.rs` |
@@ -266,3 +266,4 @@ The largest gaps, in the order in which they help most:
 | 2026-12-24 | 0.6.0 | 88 | 19 | 1 | 0 | 20 | New layer UI: settings page, roles, areas drawn on the picture, ready setups, reports, Home Assistant |
 | 2026-12-27 | 0.7.0 | 91 | 22 | 1 | 0 | 20 | After the first reports of testers: live video, recordings, areas with up to 30 corners that count at once, animals and things, pictures on the phone, questions about ignored events, clear messages when something is not connected |
 | 2026-12-29 | 0.7.0 | 94 | 22 | 1 | 0 | 20 | Arivien app for phones, security rubric, ontology engine compared with pyshacl and owlrl: a harmless event could hide a serious one in the shapes, closed |
+| 2026-12-30 | 0.7.0 | 97 | 22 | 1 | 0 | 22 | Second step at the sign-in, who looked, sealed backups, made-up week. After the second report: recordings with a known length, tickets for areas that were changed, clothes and rules in questions, a clear end of each answer |

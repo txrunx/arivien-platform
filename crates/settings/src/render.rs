@@ -199,8 +199,9 @@ pub const LARGE: &str = "--large";
 const PICTURES: &str = "#async#video=h264";
 
 /// No browser plays a recording made of single pictures, so this computer makes video of them.
-/// A key picture every two seconds, for pieces of ten seconds and quick jumps.
-const RECORD_PICTURES: &str = "-f segment -segment_time 10 -segment_format mp4 -reset_timestamps 1 -strftime 1 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*2) -an";
+/// A key picture every two seconds, for pieces of ten seconds and quick jumps. Not more than 4
+/// Mbit/s: a noisy webcam in a dark room made 9, too much for a slow network.
+const RECORD_PICTURES: &str = "-f segment -segment_time 10 -segment_format mp4 -reset_timestamps 1 -strftime 1 -c:v libx264 -preset ultrafast -crf 26 -maxrate 4M -bufsize 8M -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*2) -an";
 
 /// A simple camera (many webcams) that sends one picture after the other instead of video.
 fn single_pictures(address: &str) -> bool {
@@ -405,7 +406,7 @@ mod tests {
         let text = frigate(&s, &root().join("configs/frigate/config.yml")).unwrap();
         assert!(!text.starts_with('{'), "Frigate would take it for JSON");
         let f: Value = serde_yaml::from_str(&text).unwrap();
-        assert!(f["cameras"]["camera_2"]["ffmpeg"]["output_args"]["record"].as_str().unwrap().contains("libx264"));
+        assert!(f["cameras"]["camera_2"]["ffmpeg"]["output_args"]["record"].as_str().unwrap().contains("libx264 -preset ultrafast -crf 26 -maxrate 4M"));
         assert!(f["cameras"]["back_door"]["ffmpeg"]["output_args"].is_null());
     }
 

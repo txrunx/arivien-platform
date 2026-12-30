@@ -24,8 +24,11 @@ struct Built {
 
 /// Two cameras. One was given a new name later, so its id says something else.
 fn built() -> Built {
+    built_with(Semantics::load(format!("{ROOT}/semantics")).unwrap(), 3)
+}
+
+fn built_with(mut semantics: Semantics, events: i32) -> Built {
     let dir = tempfile::tempdir().unwrap();
-    let mut semantics = Semantics::load(format!("{ROOT}/semantics")).unwrap();
     let area = |id: &str, name: &str, rule: &str| about::Area {
         id: id.into(),
         name: name.into(),
@@ -54,7 +57,7 @@ fn built() -> Built {
     let validator = Validator::load(format!("{ROOT}/semantics"), format!("{ROOT}/policies")).unwrap();
     let config = Config::load(format!("{ROOT}/semantics/rag")).unwrap();
     let store = Store::open(dir.path().join("s.db")).unwrap();
-    for n in 0..3 {
+    for n in 0..events {
         let e: NormalizedEvent = serde_json::from_value(json!({"event_id": format!("e{n}"), "trace_id": "t", "event_type": EventType::UnauthorizedPresence, "status": "emitted",
             "lifecycle": "end", "camera": "dock", "zone": "stock_room", "label": "person", "score": 0.9, "started_at": NOW - 7200.0 - f64::from(n) * 60.0, "duration_s": 12.0,
             "semantics_version": "", "redacted_snapshot_ref": null}))
@@ -249,5 +252,64 @@ fn a_question_about_alerts_in_general_names_no_single_area() {
     for question in ["What should I do when an alert comes?", "Who may enter after closing?"] {
         let a = b.ask(question);
         assert!(!a.abstained && refs(&a).iter().all(|r| !r.starts_with("doc:settings#")), "{question}: {:?}", refs(&a));
+    }
+}
+
+/// BUG-03: "the person wears which color shirt" was answered with "No bear is stored."
+#[test]
+fn what_somebody_wears_is_not_stored_and_is_no_animal() {
+    let b = built();
+    for question in
+        ["the person wears which color shirt", "What colour is the shirt of the person?", "Did somebody wear a red jacket today?", "what is he wearing"]
+    {
+        let a = b.ask(question);
+        assert!(a.abstained && a.reason == Some("looks") && a.answer.contains("clothes"), "{question}: {:?} {}", a.reason, a.answer);
+        assert!(!a.answer.contains("bear"), "{question}: {}", a.answer);
+    }
+}
+
+/// BUG-04: "may enter after closing?" was answered with "No after hours is stored."
+#[test]
+fn who_may_do_something_is_answered_by_the_rules_of_the_place() {
+    let b = built();
+    for question in
+        ["may enter after closing?", "Who may enter after closing?", "Can the cleaning team enter after closing?", "is it ok to enter after closing"]
+    {
+        let a = b.ask(question);
+        assert!(a.route == Route::Document && a.answer.contains("cleaning team may enter"), "{question}: {:?} {}", a.route, a.answer);
+    }
+}
+
+/// The site of the report: no closed area, and nothing has happened yet.
+#[test]
+fn a_kind_of_area_that_is_not_there_is_no_thing_that_was_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    for f in std::fs::read_dir(format!("{ROOT}/semantics")).unwrap().flatten().filter(|f| f.path().is_file()) {
+        std::fs::copy(f.path(), dir.path().join(f.file_name())).unwrap();
+    }
+    let zones = dir.path().join("zones.yaml");
+    let open = std::fs::read_to_string(&zones)
+        .unwrap()
+        .replace("class: restricted, open: [\"mon-sat 09:00-21:00\"]", "class: watched")
+        .replace("class: restricted", "class: watched");
+    std::fs::write(&zones, open).unwrap();
+    let events = dir.path().join("events.yaml");
+    let mut rules: serde_json::Value = serde_yaml::from_str(&std::fs::read_to_string(&events).unwrap()).unwrap();
+    rules["rules"].as_array_mut().unwrap().retain(|r| !r.to_string().contains("restricted"));
+    std::fs::write(&events, serde_yaml::to_string(&rules).unwrap()).unwrap();
+    let b = built_with(Semantics::load(dir.path()).unwrap(), 0);
+    for question in ["may enter after closing?", "enter after closing?"] {
+        let a = b.ask(question);
+        assert!(a.route == Route::Document && a.answer.contains("cleaning team may enter"), "{question}: {:?} {}", a.route, a.answer);
+    }
+    let a = b.ask("Was anybody in the restricted area yesterday?");
+    assert!(a.reason == Some("no_area") && a.answer.contains("no restricted area"), "{}", a.answer);
+}
+
+#[test]
+fn may_is_a_month_too() {
+    let b = built();
+    for question in ["Who was in the Flour store in May?", "Who was in the Flour store on 5 May?", "Who may have been in the Flour store today?"] {
+        assert_eq!(b.ask(question).route, Route::Structured, "{question}");
     }
 }

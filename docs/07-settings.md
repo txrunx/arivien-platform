@@ -66,6 +66,10 @@ for each area.
 A rule applies always, outside the opening hours of the place, or outside hours of its own. When areas
 lie over each other, the alert names the smallest one.
 
+An area can be changed or removed while alerts from it still wait. They keep what was true when they
+came: they can be answered, and a ticket can be opened. After an answer the screen says what was saved
+and where the alert is now, and waits until you go on to the next one.
+
 ## 7.4 Ready setups
 
 | Place | Ready areas |
@@ -216,10 +220,13 @@ recognise" shows the frames around people and things instead, as single pictures
 
 **Recordings** shows one camera and one day: where in the day video is kept, and what was seen when.
 Click on the bar or on a sighting, jump to the next one, or download a piece of at most ten minutes.
-Video is kept while something moves, for as many days as the page **System** says. With 0 days nothing
+A sighting plays its own time only, from five seconds before to five seconds after, and never more than
+ten minutes. A click on the bar opens up to ten minutes. The length is known at once, and only the
+seconds around the shown moment are loaded. Video is kept while something moves, for as many days as the page **System** says. With 0 days nothing
 is recorded.
 
-Safari gets the recording in another form. **Safari was not tried.**
+Some browsers read the list of the recording by themselves, Safari on older iPhones is one. **Safari was
+not tried.** A camera with single pictures (many webcams) is recorded with at most 4 Mbit/s.
 
 ## 7.12 When something does not work
 

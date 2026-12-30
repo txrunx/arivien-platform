@@ -238,6 +238,9 @@ console refuses every request without the right proxy key. An answer also needs 
 that only the page can send, so another website cannot answer for a signed-in person.
 **Tickets.** When the alert proposes one, the button "It is real, open ticket" appears. The console
 checks the signed answer, the shapes and OPA, then stores the ticket with the name of the person.
+The kind of the area counts as it was when the event came in: the stored report of that check decides
+when somebody has changed or removed the area since. Every other objection still stops the ticket
+(`shapes_agree` in `crates/console/src/lib.rs`).
 Tickets stay inside Arivien, and the same screen closes them.
 
 **Phone.** `arivien-notifier` sends pending alerts, and information too with
@@ -611,7 +614,7 @@ picture, when a vision model wrote one.
 | Shapes, compared with pyshacl and owlrl | 300 random cases | `cargo test -p semantic-validator` | 300 right |
 | Policies | 14 tests | `make policy-check` | 14 pass |
 | Harness: budgets, hook, tools | in Rust | `make test` | pass |
-| Questions | 52 questions | `make rag-eval` | recall 1.00, precision 1.00, citations 1.00, abstention 1.00. We wrote these questions ourselves |
+| Questions | 55 questions | `make rag-eval` | recall 1.00, precision 1.00, citations 1.00, abstention 1.00. We wrote these questions ourselves |
 
 All sets are invented by the developers. They find mistakes after a change, and say nothing about
 accuracy on a real site. Method for questions: [06-rag.md](06-rag.md#9-evaluation).

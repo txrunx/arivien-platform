@@ -73,7 +73,7 @@ pub struct RagAnswer {
     pub citations: Vec<RagCitation>,
     pub route: Route,
     pub abstained: bool,
-    /// Why there is no answer: nothing_found, not_covered, private, other_site, scope_unavailable
+    /// Why there is no answer: nothing_found, not_covered, looks, private, other_site, scope_unavailable
     pub reason: Option<&'static str>,
     pub budget_used: RagBudget,
     /// Only when a language model of this site helped
@@ -124,6 +124,9 @@ pub struct RouteWords {
     /// Ask for the cameras and areas themselves, not for what they saw.
     #[serde(default)]
     pub setup: Vec<String>,
+    /// Clothes, colours and how somebody looks. That is not stored.
+    #[serde(default)]
+    pub looks: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -155,9 +158,22 @@ impl Config {
         if b.top_k == 0 || b.max_rerank < b.top_k || b.max_context_tokens == 0 || !(1..=5).contains(&b.max_loops) || !(0.0..=1.0).contains(&c.min_relevance) {
             return Err("retrievers.yaml: a budget makes no sense".into());
         }
-        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable", "proves_nothing", "now", "called_car", "read_as", "no_neighbours"]
-            .iter()
-            .find(|k| !c.sentences.contains_key(**k))
+        match [
+            "nothing_found",
+            "not_covered",
+            "private",
+            "other_site",
+            "scope_unavailable",
+            "proves_nothing",
+            "now",
+            "called_car",
+            "read_as",
+            "no_neighbours",
+            "looks",
+            "no_area",
+        ]
+        .iter()
+        .find(|k| !c.sentences.contains_key(**k))
         {
             Some(k) => Err(format!("answers.yaml: {k} is missing")),
             None => Ok(c),
@@ -222,6 +238,7 @@ impl Engine<'_> {
         }
         let mut found;
         let mut read_as = vec![];
+        let for_rules = q.route == Route::Document;
         loop {
             used.max_loops += 1;
             let started = Instant::now();
@@ -235,11 +252,19 @@ impl Engine<'_> {
             if let Some((better, changed)) = self.repair(&q.words, &q.rest, &cameras) {
                 q = read(&better);
                 read_as = changed;
-            } else if q.route == Route::Structured && !found.missing.is_empty() {
+            } else if q.route == Route::Structured && (!found.missing.is_empty() || !q.rest.is_empty() && q.range.is_none()) {
                 q.route = Route::Document;
             } else {
                 break;
             }
+        }
+        // A picture described by the vision model may say it. Then the source has the word too.
+        let told = |c: &Chunk| q.looks.iter().any(|w| about(c).contains(&stem(w)));
+        if !q.looks.is_empty() && !for_rules && !found.evidence.iter().any(|(_, c)| told(c)) {
+            return Ok(abstain(q.route, "looks", &[], used));
+        }
+        if let Some(kind) = q.no_area.as_ref().filter(|_| found.evidence.is_empty()) {
+            return Ok(abstain(q.route, "no_area", std::slice::from_ref(kind), used));
         }
         // People see what became of their words, also when nothing is found.
         let read_as = if read_as.is_empty() { String::new() } else { format!("\n{}", self.config.sentence("read_as", &read_as)) };
@@ -438,6 +463,9 @@ impl Engine<'_> {
 
     fn search(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<Found> {
         let f = self.filter(q, extra);
+        if q.no_area.is_some() && q.route != Route::Document {
+            return Ok(Found { evidence: vec![], total: 0, compared: 0, missing: vec![] });
+        }
         match q.route {
             Route::Document if q.setup => self.setup(q, extra, limit),
             Route::Structured | Route::Graph => self.listed(q, &f, limit),

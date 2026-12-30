@@ -27,7 +27,7 @@ fn main() {
     telemetry::log(SERVICE, "info", "starting", json!({"version": config.version, "site": semantics.site()}));
     event_store::semantics::restart_on_change(SERVICE, env("SEMANTICS_DIR", "/semantics"));
     telemetry::zero("rag_queries_total", "route", &["structured", "graph", "summary", "document", "semantic", "refused"]);
-    telemetry::zero("rag_abstain_total", "reason", &["nothing_found", "not_covered", "private", "other_site", "scope_unavailable"]);
+    telemetry::zero("rag_abstain_total", "reason", &["nothing_found", "not_covered", "private", "other_site", "scope_unavailable", "looks", "no_area"]);
     telemetry::serve_metrics();
     // A model takes seconds. Enough hands stay free for the health check and the assistant.
     let (llm, wait) = (Llm::from_env("AGENT"), Duration::from_secs_f64(env_num("RAG_MODEL_SECONDS", 25.0).clamp(1.0, 120.0)));

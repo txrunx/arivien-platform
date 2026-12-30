@@ -124,7 +124,7 @@ folder the name in `site` of `semantics/zones.yaml`, and add the words that peop
 ## 3. Query transformations
 
 **What it is.** Change the question so that more of the right entries are found. The gain is
-the change of recall@5 when only this part is switched, on our 52 questions.
+the change of recall@5 when only this part is switched, on our 55 questions.
 
 | No. | Part | State | When to enable | Measured gain |
 |---|---|---|---|---|
@@ -299,6 +299,8 @@ The most important part. `reason` says why:
 |---|---|
 | `nothing_found` | The question is clear, no stored event fits |
 | `not_covered` | Arivien knows nothing about this |
+| `looks` | Asks for clothes, colours or how somebody looks. That is not stored |
+| `no_area` | Asks about a kind of area that this place does not have |
 | `private` | Asks for names, faces, plates or raw data |
 | `other_site` | Asks about another site |
 | `scope_unavailable` | OPA does not answer, so nothing is searched |
@@ -342,7 +344,7 @@ limited from the first day when one does.
 
 `tests/rag-golden/corpus.jsonl` holds 13 invented events around a fixed date. One of them belongs
 to another site, one is suppressed, and all have a name and a number plate in their raw message.
-`queries.jsonl` holds 52 questions with the expected sources and way.
+`queries.jsonl` holds 55 questions with the expected sources and way.
 
 ### 9.3 Running locally
 
@@ -354,7 +356,7 @@ make rag-eval-report    # also gives the numbers to Prometheus
 ### 9.4 Current numbers
 
 ```text
-52 questions                   recall@5 precision   MRR citations faithful abstention routes
+55 questions                   recall@5 precision   MRR citations faithful abstention routes
 as configured                      1.00      1.00  1.00      1.00     1.00       1.00   1.00
 without routing                    0.64      0.95  0.63      1.00     1.00       0.75   0.38
 without hybrid                     1.00      1.00  1.00      1.00     1.00       1.00   1.00
@@ -366,8 +368,8 @@ without rerank                     1.00      0.96  0.99      1.00     1.00      
 without self_correction            0.90      1.00  0.90      1.00     1.00       0.92   0.96
 ```
 
-All 52 are right. Rules are written in other words than questions, so in a document "may" also counts
-for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 52 questions
+All 55 are right. Rules are written in other words than questions, so in a document "may" also counts
+for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 55 questions
 are few: a site will find others. Older output is in [TEST_RESULTS.md](../TEST_RESULTS.md).
 
 ### 9.4a Cameras, areas and a language model

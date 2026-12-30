@@ -1,6 +1,6 @@
 //! arivien-console: the approval screen, and reminders for alerts nobody answered.
 
-use console::{audit, handle, Keys, Neighbours, Reply, Request};
+use console::{audit, handle, shapes_agree, Keys, Neighbours, Reply, Request};
 use event_store::{
     bus::Bus,
     env, env_num,
@@ -113,10 +113,7 @@ fn answer(mut request: tiny_http::Request, store: &Store, keys: &Keys, phone: &V
     let (method, url) = (request.method().to_string(), request.url().to_string());
     // The approval is the id of the alert that the person answered. Both gates look again.
     let allowed = |event: &event_store::NormalizedEvent, tool: &str| {
-        let shapes = gates.validate(&tool_ld(event, 0, tool, Some(&event.key())))?;
-        if !shapes.conforms {
-            return Err(shapes.messages.join(", "));
-        }
+        shapes_agree(&gates.validate(&tool_ld(event, 0, tool, Some(&event.key())))?, event, store)?;
         match gates.opa("tools/verdict", &json!({ "tool": tool }))?.as_str() {
             Some("needs_approval" | "allow") => Ok(()),
             _ => Err("the policy forbids this".into()),

@@ -2,6 +2,7 @@
 //! believes Caddy, because both know the proxy key. So a broken service or the agent
 //! inside the same network cannot approve its own alerts.
 
+use event_store::gates::ShaclReport;
 use event_store::{now, title, AlertList, NormalizedEvent, Store};
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
@@ -48,6 +49,23 @@ pub type Ask<'a> = dyn Fn(&str) -> Result<Value, String> + 'a;
 /// May this tool run for this event, now that a person approved it? Shapes and OPA answer.
 pub type Allowed<'a> = dyn Fn(&NormalizedEvent, &str) -> Result<(), String> + 'a;
 
+/// The fixed rules look at an event again before a ticket is opened. An alert can wait for days,
+/// and its area may be another one by then, or gone. What the rules said about the area when it
+/// happened counts, every other objection still stops the ticket.
+pub fn shapes_agree(today: &ShaclReport, event: &NormalizedEvent, store: &Store) -> Result<(), String> {
+    if today.conforms {
+        return Ok(());
+    }
+    if today.only_the_area_changed() {
+        if let Some(rules) = store.accepted_by(&event.key()).map_err(|e| e.to_string())? {
+            let what = json!({"event": event.key(), "area": event.zone, "rules_then": rules});
+            event_store::telemetry::log("arivien-console", "info", "the area has changed since this alert", what);
+            return Ok(());
+        }
+    }
+    Err(today.messages.join(", "))
+}
+
 const TICKET: &str = "create_ticket";
 /// An old yes must not start something today.
 const APPROVAL_LASTS_S: f64 = 86_400.0;
@@ -70,6 +88,7 @@ pub fn handle(r: &Request, store: &Store, keys: &Keys, phone: &Value, near: &Nei
         ("GET", "/") => Reply::File("text/html; charset=utf-8", include_str!("page.html")),
         ("GET", "/app.css") => Reply::File("text/css; charset=utf-8", include_str!("app.css")),
         ("GET", "/app.js") => Reply::File(script, include_str!("app.js")),
+        ("GET", "/play.js") => Reply::File(script, include_str!("play.js")),
         ("GET", "/film.js") => Reply::File(script, include_str!("film.js")),
         ("GET", "/phone.js") => Reply::File(script, include_str!("phone.js")),
         ("GET", "/sw.js") => Reply::File(script, include_str!("sw.js")),
