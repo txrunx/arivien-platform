@@ -3,12 +3,14 @@
 
 pub mod auth;
 pub mod devices;
+pub mod factor;
 pub mod find;
 pub mod model;
 pub mod qr;
 pub mod render;
+pub mod views;
 
-use auth::{random, save, Door, Person, Role};
+use auth::{random, save, Door, Enter, Person, Role};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use devices::Devices;
 use event_store::now;
@@ -81,6 +83,7 @@ type Scan = dyn Fn(&str) -> Result<Value, String> + Send + Sync;
 pub struct App {
     pub door: Door,
     pub devices: Devices,
+    pub views: views::Views,
     pub places: Places,
     pub recorder: Box<dyn Recorder>,
     pub scan: Box<Scan>,
@@ -110,6 +113,8 @@ pub struct Request<'a> {
     /// Where the browser wanted to go
     pub wanted_host: &'a str,
     pub wanted_path: &'a str,
+    /// The door of Caddy that it came through. The host is written by the browser.
+    pub wanted_port: &'a str,
 }
 
 #[derive(Debug, Default)]
@@ -128,6 +133,10 @@ fn reply(status: u16, v: &Value) -> Reply {
 
 fn error(status: u16, text: &str) -> Reply {
     reply(status, &json!({ "error": text }))
+}
+
+fn too_many(wait: u32) -> Reply {
+    error(429, &format!("Too many tries. Please wait {} minutes.", wait.div_ceil(60)))
 }
 
 fn wrong(p: &[Problem]) -> Reply {
@@ -230,7 +239,8 @@ impl App {
             Err(e) => return Err(format!("settings.json: {e}")),
         };
         let devices = Devices::open(&places.own, &places.phone, places.push_also.clone())?;
-        let app = Self { door, devices, places, recorder, scan, tell, heard: Mutex::new(json!({})), proxy_key, webcam, kept: Mutex::new(kept) };
+        let views = views::Views::open(&places.own);
+        let app = Self { door, devices, views, places, recorder, scan, tell, heard: Mutex::new(json!({})), proxy_key, webcam, kept: Mutex::new(kept) };
         app.sync()?;
         Ok(app)
     }
@@ -451,10 +461,12 @@ impl App {
     fn sign_in(&self, r: &Request) -> Reply {
         let v: Value = serde_json::from_str(r.body).unwrap_or_default();
         let text = |k: &str| v[k].as_str().unwrap_or_default();
-        match self.door.sign_in(r.from, text("name").trim(), text("password"), v["stay"] == true) {
-            Ok(Some((c, lasts))) => Reply { headers: vec![("Set-Cookie", cookie(&c, lasts))], ..reply(200, &json!({"ok": true})) },
-            Ok(None) => error(401, "The name or the password is not right."),
-            Err(wait) => error(429, &format!("Too many tries. Please wait {} minutes.", wait.div_ceil(60))),
+        match self.door.enter(r.from, text("name").trim(), text("password"), text("code"), v["stay"] == true) {
+            Ok(Enter::In(c, lasts)) => Reply { headers: vec![("Set-Cookie", cookie(&c, lasts))], ..reply(200, &json!({"ok": true})) },
+            Ok(Enter::Code) => reply(401, &json!({"code": true, "error": "Now the code from the app on your phone."})),
+            Ok(Enter::WrongCode) => reply(401, &json!({"code": true, "error": "This code is not right, or it was used already. Wait for the next one."})),
+            Ok(Enter::No) => error(401, "The name or the password is not right."),
+            Err(wait) => too_many(wait),
         }
     }
 
@@ -462,9 +474,13 @@ impl App {
     fn may_pass(&self, r: &Request) -> Reply {
         let person = match self.door.by_cookie(r.cookie).map_or_else(|| self.door.by_basic(r.from, r.basic), |p| Ok(Some(p))) {
             Ok(p) => p,
-            Err(wait) => return error(429, &format!("Too many tries. Please wait {} minutes.", wait.div_ceil(60))),
+            Err(wait) => return too_many(wait),
         };
         if let Some(Person { name, role }) = person {
+            // A full disk must not make the guard blind, so this lets through and says so in the log.
+            if let Err(e) = self.views.saw(&name, r.wanted_port, r.wanted_path) {
+                event_store::telemetry::log("arivien-settings", "error", "not recorded who looked", json!({"person": name, "error": e}));
+            }
             return Reply { headers: vec![("X-Arivien-User", name), ("X-Arivien-Role", event_store::tag(&role))], ..reply(200, &json!({"ok": true})) };
         }
         if !r.accept.contains("text/html") {
@@ -496,6 +512,7 @@ impl App {
             ("GET", "/settings/api/public") => return reply(200, &self.public(r, role)),
             ("GET", "/settings/api/status") => return reply(200, &self.status(role)),
             ("POST", "/settings/api/password") => return self.own_password(r, &body),
+            ("POST", "/settings/api/factor") => return self.own_factor(r, &body),
             ("GET", "/settings/api/app") => return self.my_app(r),
             ("POST", "/settings/api/app/on") => {
                 return self.devices.add(r.person, &body).map_or_else(|e| error(400, &e), |id| reply(200, &json!({ "id": id })))
@@ -519,6 +536,7 @@ impl App {
         let text = |k: &str| body[k].as_str().unwrap_or_default().trim().to_string();
         match (r.method, r.path) {
             ("GET", "/settings/api/state") => reply(200, &self.state()),
+            ("GET", "/settings/api/views") => reply(200, &json!({"views": self.views.last(500), "days": views::KEEP_DAYS})),
             ("POST", "/settings/api/save") => match model::from_screen(body["settings"].clone()) {
                 Ok(new) => self.change(r.person, body["revision"].as_u64().unwrap_or(u64::MAX), new, &text("what")),
                 Err(e) => error(400, &format!("Not readable: {e}")),
@@ -534,7 +552,7 @@ impl App {
                 }
                 self.ask_for_test(&json!({"what": what, "at": now()}))
             }
-            ("POST", "/settings/api/users") => self.change_user(&body),
+            ("POST", "/settings/api/users") => self.change_user(r, &body),
             _ => error(404, "Not found."),
         }
     }
@@ -590,10 +608,10 @@ impl App {
 
     fn own_password(&self, r: &Request, body: &Value) -> Reply {
         let text = |k: &str| body[k].as_str().unwrap_or_default();
-        match self.door.sign_in(r.from, r.person, text("old"), false) {
-            Ok(Some(_)) => {}
-            Ok(None) => return error(400, "The old password is not right."),
-            Err(_) => return error(429, "Too many tries. Please wait some minutes."),
+        match self.door.knows(r.from, r.person, text("old")) {
+            Ok(true) => {}
+            Ok(false) => return error(400, "The old password is not right."),
+            Err(wait) => return too_many(wait),
         }
         if let Err(e) = self.door.set_user(r.person, Some(text("new")), None) {
             return error(400, &e);
@@ -603,15 +621,45 @@ impl App {
             return error(500, &e);
         }
         // Everybody else with the old password is out. This browser stays in.
-        match self.door.sign_in(r.from, r.person, text("new"), false) {
-            Ok(Some((c, lasts))) => Reply { headers: vec![("Set-Cookie", cookie(&c, lasts))], ..reply(200, &json!({"ok": true})) },
-            _ => reply(200, &json!({"ok": true})),
+        let (c, lasts) = self.door.session(r.person, false);
+        Reply { headers: vec![("Set-Cookie", cookie(&c, lasts))], ..reply(200, &json!({"ok": true})) }
+    }
+
+    /// Codes from an app at the login: `new` shows the QR code, `on` and `off` need a code.
+    fn own_factor(&self, r: &Request, body: &Value) -> Reply {
+        let text = |k: &str| body[k].as_str().unwrap_or_default();
+        match text("do") {
+            // Nobody at a screen that was left open can lock its owner out.
+            "new" => match self.door.knows(r.from, r.person, text("password")) {
+                Ok(true) if self.door.has_factor(r.person) => error(400, "It is on already."),
+                Ok(true) => {
+                    let secret = self.door.offer_factor(r.person);
+                    reply(200, &json!({"qr": qr::svg(&factor::link(r.person, &secret)), "secret": factor::base32(&secret)}))
+                }
+                Ok(false) => error(400, "The password is not right."),
+                Err(wait) => too_many(wait),
+            },
+            "on" => self.door.factor_on(r.person, text("code"), r.cookie).map_or_else(|e| error(400, &e), |spare| reply(200, &json!({ "spare": spare }))),
+            "off" => match self.door.factor_off_with(r.person, text("code")) {
+                Ok(()) => reply(200, &json!({"ok": true})),
+                Err(None) => error(400, "This code is not right, or it was used already. Wait for the next one."),
+                Err(Some(wait)) => too_many(wait),
+            },
+            _ => error(400, "What?"),
         }
     }
 
-    fn change_user(&self, body: &Value) -> Reply {
+    fn change_user(&self, r: &Request, body: &Value) -> Reply {
         let name = body["name"].as_str().unwrap_or_default().trim();
         let role: Option<Role> = serde_json::from_value(body["role"].clone()).ok();
+        // For a phone that is gone. Your own needs a code, under Your account.
+        if body["do"] == "factor_off" {
+            if name == r.person {
+                return error(400, "Switch your own off under Your account.");
+            }
+            event_store::telemetry::log("arivien-settings", "info", "second factor taken away", json!({"name": name, "by": r.person}));
+            return self.door.factor_off(name).map_or_else(|e| error(400, &e), |()| reply(200, &json!({"users": self.users()})));
+        }
         let done = if body["do"] == "remove" { self.door.remove_user(name) } else { self.door.set_user(name, body["password"].as_str(), role) };
         let out = body["do"] == "remove" || body["password"].is_string();
         let done = done.and_then(|()| if out { self.devices.forget_person(name) } else { Ok(()) });
@@ -619,7 +667,11 @@ impl App {
     }
 
     fn users(&self) -> Vec<Value> {
-        self.door.users().into_iter().map(|(name, role, first)| json!({"name": name, "role": role, "first_password": first})).collect()
+        self.door
+            .users()
+            .into_iter()
+            .map(|(name, role, first)| json!({"factor": self.door.has_factor(&name), "name": name, "role": role, "first_password": first}))
+            .collect()
     }
 
     /// For everybody who is signed in: names and areas, no addresses.
@@ -635,7 +687,7 @@ impl App {
             })
             .collect();
         let first = self.door.users().into_iter().any(|(n, _, first)| n == r.person && first);
-        json!({"person": r.person, "role": role, "first_password": first, "site": k.settings.site.name, "timezone": k.settings.site.timezone,
+        json!({"person": r.person, "role": role, "first_password": first, "spare_codes": self.door.spare_codes(r.person), "site": k.settings.site.name, "timezone": k.settings.site.timezone,
             "industry": k.settings.site.industry, "revision": k.revision, "managed": k.managed, "cameras": cameras, "phone": k.settings.phone.way, "home": k.settings.home.on,
             "users": self.door.users().len()})
     }

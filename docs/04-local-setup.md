@@ -204,7 +204,9 @@ Done by this repository:
 
 To do on each customer site:
 
-- [ ] Encrypt the disk. Volumes and backups are not encrypted by Arivien.
+- [ ] Encrypt the disk. The backups are encrypted by Arivien, the database, pictures and video are not.
+- [ ] Keep a copy of `secrets/backup_key` away from this computer. Without it no backup can be opened.
+- [ ] Switch the codes on for every administrator: **Your account**.
 - [ ] Remove the user `mock-camera` from `configs/mosquitto/acl` and `scripts/init-secrets.sh`.
 - [ ] Put cameras in a network of their own without internet.
 - [ ] Set `PUSH_CONTACT` in `.env` to a real mail address of the operator.
@@ -282,7 +284,10 @@ is in use.
 
 - A backup is made when the last one is older than a day, inside the volume `backup`. It holds
   both databases, the settings with users and camera passwords, `semantics/`, `policies/`, `configs/` and `site-docs/`. Each copy is checked.
-- **It holds camera passwords, and raw camera messages, which can contain names.** Protect it.
+- **It holds camera passwords, and raw camera messages, which can contain names.** So it is encrypted
+  (AES-256-GCM) with `secrets/backup_key`. Backups of older versions are encrypted at the first start.
+- **Keep a copy of `secrets/backup_key` in another place.** A disk that breaks takes the key along, and
+  then the copies of the backups are worthless.
 - Not included: the index for questions, which is built again after a restore, video, `secrets/`, `certs/`, `.env`, Prometheus and Grafana data.
 
 ```bash
@@ -336,7 +341,8 @@ docker compose --profile core exec arivien-store sqlite3 -box /data/arivien.db \
 | `security` | Points for the security of the running stack: [rubric](08-security-rubric.md) |
 | `test`, `test-golden` | Rust tests. Without `cargo` they run in a container |
 | `install`, `install NETWORK=1` | Installs a site, also for other computers in the network |
-| `settings-test` | Settings, users and Home Assistant on the running stack |
+| `settings-test` | Settings, users, second step at the sign-in, who looked, and Home Assistant on the running stack |
+| `backup-test` | A backup is sealed, a damaged one or a wrong key is refused, a restore brings all back |
 | `phone`, `phone-test` | Connects a phone, sends a test |
 | `user LOGIN=name ROLE=guard` | New login, or new password for it. `admin`, `guard` or `viewer` |
 | `audit` | Checks the signatures of all answers |

@@ -236,7 +236,8 @@ fn add_user(places: &Places) {
     let password = auth::random(8);
     let door = auth::Door::open(&places.own, &auth::random(16)).expect("users");
     let role = role.or_else(|| (!door.users().iter().any(|u| u.0 == name)).then_some(auth::Role::Guard));
-    match door.set_user(&name, Some(&password), role) {
+    // Whoever sits at this computer may help somebody whose phone is gone.
+    match door.set_user(&name, Some(&password), role).and_then(|()| door.factor_off(&name)) {
         Ok(()) => println!("Login {name}, password {password}   (shown only now)"),
         Err(e) => {
             eprintln!("{e}");
@@ -261,6 +262,7 @@ fn answer(app: &App, mut request: tiny_http::Request) {
     let forwarded = header("X-Forwarded-For");
     let (key, person, role) = (header("X-Arivien-Proxy"), header("X-Arivien-User"), header("X-Arivien-Role"));
     let (basic, accept, host, wanted) = (header("Authorization"), header("Accept"), header("X-Forwarded-Host"), header("X-Forwarded-Uri"));
+    let port = header("X-Arivien-Port");
     let started = now();
     let Reply { status, kind, body, headers, picture } = app.handle(&Request {
         method: &method,
@@ -276,6 +278,7 @@ fn answer(app: &App, mut request: tiny_http::Request) {
         accept: &accept,
         wanted_host: &host,
         wanted_path: &wanted,
+        wanted_port: &port,
     });
     if method == "POST" && path != "/auth/check" {
         telemetry::log(SERVICE, "info", "request", json!({"path": path, "person": person, "status": status, "ms": ((now() - started) * 1000.0).round()}));

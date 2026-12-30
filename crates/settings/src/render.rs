@@ -155,13 +155,15 @@ fn graph(s: &Settings, site: &str, revision: u64) -> String {
     out
 }
 
-fn labels(watch: &BTreeSet<Watch>) -> Vec<&'static str> {
+/// The model that Frigate brings along calls a truck a car, so it is asked for only when the
+/// installer gave Frigate another model.
+fn labels(watch: &BTreeSet<Watch>, trucks: bool) -> Vec<&'static str> {
     let of = |w: &Watch| match w {
         Watch::Person => &["person"][..],
         Watch::Vehicle => &["car", "truck", "bus", "motorcycle"],
         Watch::Animal => &["dog", "cat", "bird", "cow", "horse", "sheep"],
     };
-    watch.iter().flat_map(of).copied().collect()
+    watch.iter().flat_map(of).copied().filter(|l| trucks || *l != "truck").collect()
 }
 
 /// At most 1280x720 for the detector, with the same shape and even numbers.
@@ -175,13 +177,14 @@ fn detect_size([w, h]: [u32; 2]) -> [u32; 2] {
 pub fn frigate(s: &Settings, base: &Path) -> Result<String, String> {
     let mut f = yaml(base)?;
     f["version"] = json!(FRIGATE_CONFIG);
+    let trucks = f["model"].is_object();
     let days = s.keep.video_days;
     f["record"] = json!({"enabled": days > 0, "continuous": {"days": 0}, "motion": {"days": days},
         "alerts": {"retain": {"days": days}}, "detections": {"retain": {"days": days}}});
     f["snapshots"] = json!({"enabled": true, "retain": {"default": s.keep.picture_days}});
     let streams: Map<_, _> = s.cameras.iter().filter(|c| c.enabled).flat_map(streams).collect();
     f["go2rtc"] = json!({ "streams": streams });
-    f["cameras"] = s.cameras.iter().map(|c| (c.id.clone(), camera(c, days > 0))).collect::<Map<_, _>>().into();
+    f["cameras"] = s.cameras.iter().map(|c| (c.id.clone(), camera(c, days > 0, trucks))).collect::<Map<_, _>>().into();
     Ok(format!("{FIRST_LINE}{f}"))
 }
 
@@ -231,7 +234,7 @@ pub fn only_areas(before: &str, after: &str) -> Option<Vec<(String, Value)>> {
     (a == b).then_some(out)
 }
 
-fn camera(c: &Camera, record: bool) -> Value {
+fn camera(c: &Camera, record: bool, trucks: bool) -> Value {
     let record = record && c.record;
     let input = |small: bool, roles: &[&str]| {
         let path = c.stream(small);
@@ -260,7 +263,7 @@ fn camera(c: &Camera, record: bool) -> Value {
         ffmpeg["output_args"] = json!({"record": RECORD_PICTURES});
     }
     json!({"enabled": c.enabled, "friendly_name": c.name, "ffmpeg": ffmpeg, "detect": detect, "record": {"enabled": record},
-        "objects": {"track": labels(&c.watch).into_iter().chain(c.things.iter().map(String::as_str)).collect::<Vec<_>>()}, "zones": zones})
+        "objects": {"track": labels(&c.watch, trucks).into_iter().chain(c.things.iter().map(String::as_str)).collect::<Vec<_>>()}, "zones": zones})
 }
 
 /// A person whose legs are cut off by the picture has the feet at 0.998 or so. Nobody draws to
@@ -315,7 +318,7 @@ pub fn import(base: &Path, frigate: &Path) -> Result<Settings, String> {
             address: main,
             enabled: true,
             record: with("record").is_some(),
-            watch: kinds.filter(|k| labels(&[*k].into()).iter().any(|l| track.iter().any(|t| t == l))).collect(),
+            watch: kinds.filter(|k| labels(&[*k].into(), true).iter().any(|l| track.iter().any(|t| t == l))).collect(),
             size,
             areas: areas.collect(),
             ..Camera::default()

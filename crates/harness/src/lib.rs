@@ -8,7 +8,7 @@ pub mod policy;
 pub mod tools;
 
 use event_store::gates::{alert_ld, tool_ld, ShaclReport};
-use event_store::{now, GuardedEvent, TOPIC_NOTIFY, TOPIC_PENDING};
+use event_store::{now, GuardedEvent, NormalizedEvent, TOPIC_NOTIFY, TOPIC_PENDING};
 use policy::{Policy, Risk, Verdict};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -81,6 +81,22 @@ pub trait Planner {
     fn next(&mut self, seen: &GuardedEvent, observations: &[Observation], deadline: Instant) -> Result<Planned, String>;
 }
 
+fn place(e: &NormalizedEvent) -> String {
+    e.zone.as_deref().unwrap_or("no zone").replace('_', " ")
+}
+
+fn count(observations: &[Observation], tool: &str) -> Option<u64> {
+    observations.iter().find(|o| o.tool == tool).and_then(|o| o.result.as_ref().ok()).and_then(|v| v["count"].as_u64())
+}
+
+/// The summary without a model: only what the event and the look-ups say.
+pub fn facts(e: &NormalizedEvent, observations: &[Observation]) -> String {
+    let before = count(observations, "zone_history").map_or("history not available".into(), |n| format!("{n} earlier in 24 hours"));
+    let also = count(observations, "related_events").filter(|n| *n > 0).map_or(String::new(), |n| format!(", {n} on other cameras within 5 minutes"));
+    let what = e.event_type.name().replace('_', " ");
+    format!("{what}: {} in {} on camera {} for {:.0} s, {before}{also} [event {}]", e.label, place(e), e.camera, e.duration_s, e.event_id)
+}
+
 /// Works without a model, always the same steps: how often was this before, what did other
 /// cameras see, what does the blurred picture show, what else is known, tell
 /// somebody. Its first idea for a high-risk event is a plain message.
@@ -95,7 +111,7 @@ impl Planner for MockPlanner {
     fn next(&mut self, seen: &GuardedEvent, observations: &[Observation], _: Instant) -> Result<Planned, String> {
         let e = &seen.event;
         let what = e.event_type.name().replace('_', " ");
-        let place = e.zone.as_deref().unwrap_or("no zone").replace('_', " ");
+        let place = place(e);
         let result = |tool: &str| observations.iter().find(|o| o.tool == tool);
         let call = |name: &str, args: Value| Step::Tool { name: name.into(), args };
         let step = match observations.last() {
@@ -106,15 +122,9 @@ impl Planner for MockPlanner {
             Some(o) if o.tool == "search_events" => call("send_notification", json!({})),
             Some(o) if o.tool == "send_notification" && o.outcome == "rejected" => call("request_human_review", json!({})),
             Some(_) => {
-                let count = |tool: &str| result(tool).and_then(|o| o.result.as_ref().ok()).and_then(|v| v["count"].as_u64());
-                let before = count("zone_history").map_or("history not available".into(), |n| format!("{n} earlier in 24 hours"));
-                let also = count("related_events").filter(|n| *n > 0).map_or(String::new(), |n| format!(", {n} on other cameras within 5 minutes"));
                 // A serious event that comes back needs more than an answer: somebody should fix the cause.
-                let again = result("request_human_review").is_some() && count("zone_history") >= Some(REPEATED);
-                Step::Finish {
-                    summary: format!("{what}: {} in {place} on camera {} for {:.0} s, {before}{also} [event {}]", e.label, e.camera, e.duration_s, e.event_id),
-                    proposed_tools: if again { vec!["create_ticket".into()] } else { vec![] },
-                }
+                let again = result("request_human_review").is_some() && count(observations, "zone_history") >= Some(REPEATED);
+                Step::Finish { summary: facts(e, observations), proposed_tools: if again { vec!["create_ticket".into()] } else { vec![] } }
             }
         };
         Ok(Planned { step, tokens: 0, cost_usd: 0.0 })

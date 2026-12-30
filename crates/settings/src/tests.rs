@@ -439,3 +439,119 @@ fn a_test_goes_only_to_the_own_phones() {
     let last = told.lock().unwrap().last().unwrap().clone();
     assert_eq!((&last["what"], &last["to"]), (&json!("app"), &json!([id])));
 }
+
+/// Signs in like the page does: (status, answer, cookie)
+fn enter(a: &App, password: &str, code: &str) -> (u16, Value, String) {
+    let body = json!({"name": "admin", "password": password, "code": code}).to_string();
+    let r = a.handle(&Request { method: "POST", path: "/login/in", body: &body, proxy_key: KEY, from_page: true, from: "10.0.0.1", ..Request::default() });
+    let cookie = r.headers.iter().find(|h| h.0 == "Set-Cookie").and_then(|h| h.1.strip_prefix("arivien_session=")?.split(';').next()).unwrap_or_default();
+    (r.status, serde_json::from_str(&r.body).unwrap(), cookie.into())
+}
+
+fn code_now(secret: &Value) -> String {
+    let bits: Vec<u8> = secret
+        .as_str()
+        .unwrap()
+        .bytes()
+        .flat_map(|c| (0..5).rev().map(move |i| (if c.is_ascii_digit() { c - b'2' + 26 } else { c - b'A' }) >> i & 1))
+        .collect();
+    let key: Vec<u8> = bits.as_chunks::<8>().0.iter().map(|c| c.iter().fold(0, |n, b| n << 1 | b)).collect();
+    factor::code(&key, factor::step(now()))
+}
+
+#[test]
+fn an_administrator_switches_the_second_factor_on_and_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let factor = |b: Value| ask(&a, "POST", "/settings/api/factor", "admin", &b);
+    assert_eq!(factor(json!({"do": "new", "password": "wrong"})).0, 400, "nobody at a screen that was left open");
+    let (_, offer) = factor(json!({"do": "new", "password": FIRST}));
+    assert!(offer["qr"].as_str().unwrap().starts_with("<svg"), "{offer}");
+    assert_eq!(enter(&a, FIRST, "").0, 200, "it counts only after the first right code");
+    let (status, on) = factor(json!({"do": "on", "code": code_now(&offer["secret"])}));
+    assert_eq!((status, on["spare"].as_array().unwrap().len()), (200, 8));
+    let public = || ask(&a, "GET", "/settings/api/public", "admin", &Value::Null).1["spare_codes"].clone();
+    assert_eq!(public(), 8);
+
+    let (status, said, cookie) = enter(&a, FIRST, "");
+    assert_eq!((status, &said["code"], cookie.as_str()), (401, &json!(true), ""));
+    assert_eq!(enter(&a, "wrong", "").1["code"], Value::Null, "a wrong password does not learn that there is a code");
+    let spare = |n: usize| on["spare"][n].as_str().unwrap();
+    assert!(enter(&a, FIRST, spare(0)).0 == 200 && public() == 7);
+    assert_eq!(factor(json!({"do": "off", "code": spare(0)})).0, 400);
+    assert_eq!(factor(json!({"do": "off", "code": spare(1)})).0, 200);
+    assert_eq!((enter(&a, FIRST, "").0, public()), (200, Value::Null));
+}
+
+#[test]
+fn only_somebody_else_can_help_when_the_phone_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let offer = ask(&a, "POST", "/settings/api/factor", "admin", &json!({"do": "new", "password": FIRST})).1;
+    ask(&a, "POST", "/settings/api/factor", "admin", &json!({"do": "on", "code": code_now(&offer["secret"])}));
+    let off = |who: &str, role: &str| as_person(&a, who, role, "POST", "/settings/api/users", &json!({"do": "factor_off", "name": "admin"}));
+    assert_eq!((off("admin", "admin").0, off("ravi", "guard").0, enter(&a, FIRST, "").0), (400, 403, 401));
+    assert_eq!(off("asha", "admin").1["users"][0]["factor"], false);
+    assert_eq!(enter(&a, FIRST, "").0, 200);
+}
+
+#[test]
+fn it_is_recorded_who_looked_at_clear_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let cookie = enter(&a, FIRST, "").2;
+    let go = |cookie: &str, port: &str, path: &str| {
+        a.handle(&Request { method: "GET", path: "/auth/check", proxy_key: KEY, cookie, wanted_port: port, wanted_path: path, ..Request::default() }).status
+    };
+    for path in ["/camera/stream/gate", "/camera/stream/gate", "/camera/blurred/1.0-a", "/camera/photo/1.0-a"] {
+        assert_eq!(go(&cookie, "8443", path), 200);
+    }
+    assert_eq!((go(&cookie, "8444", "/"), go("nobody", "8443", "/camera/live/door")), (200, 401));
+    let (_, v) = ask(&a, "GET", "/settings/api/views", "admin", &Value::Null);
+    let found: Vec<_> = v["views"].as_array().unwrap().iter().map(|v| format!("{} {} {}", v["person"], v["what"], v["which"])).collect();
+    assert_eq!(found, [r#""admin" "recorder" null"#, r#""admin" "photo" "1.0-a""#, r#""admin" "live" "gate""#]);
+    assert_eq!(ask(&a, "GET", "/settings/api/views", "guard", &Value::Null).0, 403);
+}
+
+#[test]
+fn a_full_disk_does_not_make_the_guard_blind() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path(), &Fake::default());
+    let cookie = enter(&a, FIRST, "").2;
+    fs::create_dir(dir.path().join("own/views.jsonl")).unwrap(); // cannot be written
+    let r = a.handle(&Request {
+        method: "GET",
+        path: "/auth/check",
+        proxy_key: KEY,
+        cookie: &cookie,
+        wanted_port: "8443",
+        wanted_path: "/camera/live/gate",
+        ..Request::default()
+    });
+    assert_eq!(r.status, 200);
+}
+
+/// What Frigate is told to look for at a camera that watches vehicles.
+fn looks_for(model: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/frigate/config.yml");
+    let file = dir.path().join("config.yml");
+    fs::write(&file, fs::read_to_string(base).unwrap() + model).unwrap();
+    let mut s = model::from_screen(json!({"site": {"name": "Plant", "timezone": "Asia/Kolkata"}, "cameras": [{"name": "Gate", "address": "rtsp://192.0.2.1/a", "watch": ["vehicle"], "areas": []}]})).unwrap();
+    s.complete(&Settings::default());
+    let f: Value = serde_yaml::from_str(&render::frigate(&s, &file).unwrap()).unwrap();
+    f["cameras"]["gate"]["objects"]["track"].clone()
+}
+
+#[test]
+fn trucks_are_asked_for_only_when_the_model_knows_them() {
+    assert_eq!(looks_for(""), json!(["car", "bus", "motorcycle"]), "the model of Frigate calls a truck a car");
+    assert_eq!(looks_for("model: { path: /config/own.onnx }\n"), json!(["car", "truck", "bus", "motorcycle"]));
+}
+
+#[test]
+fn the_camera_file_that_comes_with_arivien_asks_for_nothing_unknown() {
+    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/frigate/config.yml")).unwrap();
+    let f: Value = serde_yaml::from_str(&text).unwrap();
+    assert!(!f.to_string().contains("\"truck\""));
+}

@@ -22,6 +22,9 @@ is missing: [the rubric](docs/08-security-rubric.md).
 | The push service of a phone reads the alerts | Each message is encrypted for one phone (RFC 8291) and has always the same size. By default it names no place | `crates/notifier/src/push.rs` |
 | Somebody uses the app to make the server call other machines | Only the push services of Google, Apple, Mozilla and Microsoft are called, and a redirect is not followed | `crates/event-store/src/app.rs`, `make security` |
 | A lost phone or a person who left goes on getting alerts | Signing out, another password and removing the login take the phones away | test `whoever_leaves_gets_no_alerts_any_more` |
+| The password of an administrator is known to others | Codes from an app on the phone, five tries, each code once. The person switches it on | `make settings-test`, `make security` |
+| Somebody looks at people without a reason | A list of who saw clear pictures and video, for administrators | `make settings-test` |
+| A copy of a backup gets lost | AES-256-GCM, each file with a key of its own. A changed or shortened file is refused | `make backup-test`, `crates/event-store/src/seal.rs` |
 | Passwords are stolen from the disk | PBKDF2 with 600,000 rounds. The passwords of cameras are stored readable, because the cameras need them | `crates/settings/src/auth.rs` |
 | A camera address makes the server open files or programs | Only stream addresses are accepted | `crates/settings/src/model.rs` |
 | A broken service or the agent approves its own alert | The console believes only Caddy, through a shared key | `make acceptance` |
@@ -39,7 +42,9 @@ is missing: [the rubric](docs/08-security-rubric.md).
 
 ## Known limits
 
-- Volumes and backups are not encrypted. Encrypt the disk.
+- Database, pictures and video are not encrypted by Arivien. Encrypt the disk. The key of the backups is in
+  `secrets/` on the same computer: it protects copies in another place, not this disk.
+- An administrator with only a password is as safe as the password. The second step is not forced.
 - Everybody with a login sees all cameras and alerts and may ask all questions. Roles limit only who
   answers and who changes settings.
 - The push service of a phone knows when a message came and to which phone, but not what it says. A phone
@@ -54,7 +59,8 @@ is missing: [the rubric](docs/08-security-rubric.md).
 - Clothes, posture and objects stay visible in a blurred picture. Somebody who was there can still
   guess who it is.
 - The live view of the screen is not blurred, and "Show clear picture" on an alert shows the photo of
-  Frigate. Only people with a login can see them. Who looked is not recorded.
+  Frigate. Only people with a login can see them. The list **Who looked**
+  names them. An administrator can delete nothing from it on the screen, but whoever controls the computer can.
 - With the profile `agent` the network `arivien-edge` can reach `arivien-model`, which needs no
   password inside. It passes on questions to the model and nothing else.
 - No outside party has tested the security.

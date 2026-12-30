@@ -299,9 +299,11 @@ services:
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
     networks: [arivien-core, arivien-edge]
     extra_hosts: ["model-host:${MODEL_HOST:-host-gateway}"]
+    user: "10001:10001"
+    cap_add: [NET_BIND_SERVICE]   # the program asks for it when it starts
     environment: { MODEL_PORT: "${MODEL_PORT:-9931}" }
     volumes: ["./configs/caddy/model.Caddyfile:/etc/caddy/Caddyfile:ro"]
-    tmpfs: [/tmp, /config, /data]
+    tmpfs: [/tmp, "/config:uid=10001,gid=10001", "/data:uid=10001,gid=10001"]
     secrets: [model_key]
     healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"], interval: 15s, timeout: 5s, retries: 5 }
 
@@ -327,6 +329,7 @@ services:
     depends_on: { arivien-normalizer: { condition: service_healthy } }
     network_mode: none
     command: ["sh", "/scripts/backup.sh", "loop"]
+    secrets: [backup_key]                     # the backups are encrypted with it
     environment:
       TZ: ${TZ:-Asia/Kolkata}
       BACKUP_EVERY_S: ${BACKUP_EVERY_S:-86400}
@@ -441,7 +444,8 @@ services:
     <<: *service
     profiles: [core]
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
-    cap_add: [NET_BIND_SERVICE]
+    user: "10001:10001"
+    cap_add: [NET_BIND_SERVICE]   # the program asks for it when it starts, and never uses it
     depends_on: { arivien-settings: { condition: service_healthy } }
     networks: [arivien-edge, arivien-front, arivien-obs]
     ports:
@@ -450,8 +454,7 @@ services:
       - "${EDGE_BIND:-127.0.0.1}:8445:8445"   # dashboards
     volumes:
       - ./configs/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - { type: tmpfs, target: /config }
+    tmpfs: [/tmp, "/config:uid=10001,gid=10001", "/data:uid=10001,gid=10001"]   # nothing to keep: the certificate comes from ./certs
     secrets: [console_proxy_key, frigate_proxy_key, tls_crt, tls_key]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
@@ -497,12 +500,19 @@ services:
     <<: *service
     profiles: [dev]
     image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    user: "10001:10001"
+    cap_add: [NET_BIND_SERVICE]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        if [ -s /certs/server.crt ]; then export CLOUD=stubs-cloud; else echo "No pretend cloud: it needs certificates. Make them with: sh scripts/cloud-test-certs.sh"; fi
+        exec caddy run --config /stubs/stubs.Caddyfile --adapter caddyfile
     networks: [arivien-core, arivien-pictures, arivien-cloud-egress]
     volumes:
-      - ./configs/caddy/stubs.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./configs/caddy:/stubs:ro
       - ./tests/pictures:/pictures:ro
       - ./certs/cloud-test:/certs:ro
-    tmpfs: [/tmp, /config, /data]
+    tmpfs: [/tmp, "/config:uid=10001,gid=10001", "/data:uid=10001,gid=10001"]
     healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5000/api/version"], interval: 5s, timeout: 5s, retries: 5 }
 
   mosquitto-sub:
@@ -533,7 +543,6 @@ volumes:
   prometheus-data:
   grafana-data:
   backup:
-  caddy-data:
   arivien-settings:     # cameras with passwords, users: only arivien-settings and the backup
   arivien-semantics:    # these four are made by arivien-settings
   arivien-frigate:
@@ -551,6 +560,7 @@ secrets:                                 # made by scripts/init-secrets.sh
   mqtt_home: { file: ./secrets/arivien-home }
   mqtt_gateway: { file: ./secrets/arivien-gateway }
   model_key: { file: ./secrets/model_key }
+  backup_key: { file: ./secrets/backup_key }
   cloud_ca: { file: "${CLOUD_DIR:-./secrets/cloud}/ca.crt" }        # these three come with the cloud
   cloud_cert: { file: "${CLOUD_DIR:-./secrets/cloud}/site.crt" }
   cloud_key: { file: "${CLOUD_DIR:-./secrets/cloud}/site.key" }

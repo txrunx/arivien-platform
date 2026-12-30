@@ -1,5 +1,6 @@
 //! Who may come in. One login for the screen, the video recorder and the dashboards.
 
+use crate::factor::{self, Factor};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use event_store::now;
 use ring::{pbkdf2, rand::SecureRandom, rand::SystemRandom};
@@ -37,6 +38,9 @@ struct User {
     /// Still the password that the installation made
     #[serde(default)]
     first_password: bool,
+    /// Then the password alone opens nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    factor: Option<Factor>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,6 +56,19 @@ struct Inside {
     sessions: HashMap<String, Session>,
     wrong: HashMap<String, Vec<(f64, String)>>,
     basic: HashMap<String, Session>,
+    /// Shown to somebody as a QR code and not confirmed yet
+    offered: HashMap<String, Vec<u8>>,
+}
+
+/// What the door says to a name and a password.
+#[derive(Debug, PartialEq)]
+pub enum Enter {
+    /// The cookie and how long it is good
+    In(String, u32),
+    /// The password is right. The code is missing.
+    Code,
+    WrongCode,
+    No,
 }
 
 pub struct Door {
@@ -67,7 +84,7 @@ pub struct Person {
     pub role: Role,
 }
 
-fn fingerprint(text: &str) -> String {
+pub(crate) fn fingerprint(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -111,7 +128,7 @@ impl Door {
         let sessions = read(&dir.join("sessions.json")).unwrap_or_default();
         let door = Self { dir: dir.into(), inside: Mutex::new(Inside { users, sessions, ..Inside::default() }), slow: Mutex::new(()) };
         if door.lock().users.is_empty() {
-            let user = User { hash: hash(first_password), role: Role::Admin, first_password: true };
+            let user = User { hash: hash(first_password), role: Role::Admin, first_password: true, factor: None };
             door.lock().users.insert("admin".into(), user);
             door.save_users()?;
         }
@@ -189,13 +206,102 @@ impl Door {
         Ok(None)
     }
 
-    /// The cookie for this person and how long it is good.
-    pub fn sign_in(&self, from: &str, name: &str, password: &str, stay: bool) -> Result<Option<(String, u32)>, u32> {
-        let Some(p) = self.check(from, name, password)? else { return Ok(None) };
+    /// The cookie for this person and how long it is good. Err says how long to wait.
+    pub fn enter(&self, from: &str, name: &str, password: &str, code: &str, stay: bool) -> Result<Enter, u32> {
+        let Some(p) = self.check(from, name, password)? else { return Ok(Enter::No) };
+        if self.has_factor(&p.name) {
+            if code.trim().is_empty() {
+                return Ok(Enter::Code);
+            }
+            if !self.right_code(&p.name, code)? {
+                return Ok(Enter::WrongCode);
+            }
+        }
+        let (cookie, lasts) = self.session(&p.name, stay);
+        Ok(Enter::In(cookie, lasts))
+    }
+
+    /// Is it the password of this person? For somebody who is signed in already.
+    pub fn knows(&self, from: &str, name: &str, password: &str) -> Result<bool, u32> {
+        self.check(from, name, password).map(|p| p.is_some())
+    }
+
+    /// Lets somebody in who has shown everything that is needed.
+    pub fn session(&self, name: &str, stay: bool) -> (String, u32) {
         let (cookie, lasts) = (random(32), if stay { LONG_S } else { SHORT_S });
-        self.lock().sessions.insert(fingerprint(&cookie), Session { name: p.name, until: now() + lasts });
+        self.lock().sessions.insert(fingerprint(&cookie), Session { name: name.into(), until: now() + lasts });
         self.save_sessions();
-        Ok(Some((cookie, lasts as u32)))
+        (cookie, lasts as u32)
+    }
+
+    pub fn has_factor(&self, name: &str) -> bool {
+        self.lock().users.get(name).is_some_and(|u| u.factor.is_some())
+    }
+
+    /// Spare codes that are left, for somebody with a second factor.
+    pub fn spare_codes(&self, name: &str) -> Option<usize> {
+        self.lock().users.get(name)?.factor.as_ref().map(Factor::spare_left)
+    }
+
+    /// Whoever comes here knows the password. The tries count for the name, from wherever they
+    /// come, because there are only a million codes.
+    fn right_code(&self, name: &str, code: &str) -> Result<bool, u32> {
+        let who = format!("code {name}");
+        let ok = {
+            let mut i = self.lock();
+            i.wrong.retain(|_, t| t.last().is_some_and(|t| now() - t.0 < TRIES_WITHIN_S));
+            if let Some(t) = i.wrong.get(&who).filter(|t| t.len() >= TRIES) {
+                return Err((TRIES_WITHIN_S - (now() - t[t.len() - 1].0)).ceil() as u32);
+            }
+            let ok = i.users.get_mut(name).and_then(|u| u.factor.as_mut()).is_some_and(|f| f.take(code, now()));
+            if ok {
+                i.wrong.remove(&who);
+            } else {
+                i.wrong.entry(who).or_default().push((now(), String::new()));
+            }
+            ok
+        };
+        // A used code must be over after a restart too. When this cannot be written, nobody comes in.
+        Ok(ok && self.save_users().is_ok())
+    }
+
+    /// The first step: a secret for the app on the phone. It counts after `factor_on`.
+    pub fn offer_factor(&self, name: &str) -> Vec<u8> {
+        let secret = factor::new_secret();
+        self.lock().offered.insert(name.into(), secret.clone());
+        secret
+    }
+
+    /// The second step: a right code shows that the app has it. Gives the spare codes. Other
+    /// devices of this person must sign in again.
+    pub fn factor_on(&self, name: &str, code: &str, keep: &str) -> Result<Vec<String>, String> {
+        let codes = {
+            let mut i = self.lock();
+            let secret = i.offered.get(name).cloned().ok_or("Begin again: the QR code is too old.")?;
+            let (f, codes) = Factor::begin(&secret, code, now()).ok_or("This code is not right. Is the clock of the phone set by itself?")?;
+            i.users.get_mut(name).ok_or("This person is not there")?.factor = Some(f);
+            i.offered.remove(name);
+            i.basic.clear();
+            let keep = fingerprint(keep);
+            i.sessions.retain(|c, s| s.name != name || *c == keep);
+            codes
+        };
+        self.save_sessions();
+        self.save_users().map(|()| codes)
+    }
+
+    /// Switched off by the person, with a code. Err(None): this code is not right.
+    pub fn factor_off_with(&self, name: &str, code: &str) -> Result<(), Option<u32>> {
+        if !self.right_code(name, code).map_err(Some)? {
+            return Err(None);
+        }
+        self.factor_off(name).map_err(|_| None)
+    }
+
+    /// For somebody whose phone is gone: another administrator, or the computer itself.
+    pub fn factor_off(&self, name: &str) -> Result<(), String> {
+        self.lock().users.get_mut(name).ok_or("This person is not there")?.factor = None;
+        self.save_users()
     }
 
     pub fn sign_out(&self, cookie: &str) {
@@ -209,7 +315,8 @@ impl Door {
     }
 
     /// For programs: the name and password with every request. Remembered for a short time,
-    /// because checking them is slow.
+    /// because checking them is slow. A program cannot read a code from a phone, so this way is
+    /// closed for everybody with a second factor. Give a program a login of its own.
     pub fn by_basic(&self, from: &str, header: &str) -> Result<Option<Person>, u32> {
         let Some(text) = header.strip_prefix("Basic ").and_then(|b| STANDARD.decode(b.trim()).ok()).and_then(|b| String::from_utf8(b).ok()) else {
             return Ok(None);
@@ -220,7 +327,7 @@ impl Door {
         if let Some(name) = known {
             return Ok(self.person(&name));
         }
-        let found = self.check(from, name, password)?;
+        let found = self.check(from, name, password)?.filter(|p| !self.has_factor(&p.name));
         if let Some(p) = &found {
             let mut i = self.lock();
             i.basic.retain(|_, s| s.until > now());
@@ -253,10 +360,13 @@ impl Door {
             }
             let user = match (there, new_hash) {
                 (None, None) => return Err("A new person needs a password".into()),
-                (None, Some(hash)) => User { hash, role: role.unwrap_or(Role::Viewer), first_password: false },
-                (Some(old), hash) => {
-                    User { first_password: old.first_password && hash.is_none(), hash: hash.unwrap_or(old.hash), role: role.unwrap_or(old.role) }
-                }
+                (None, Some(hash)) => User { hash, role: role.unwrap_or(Role::Viewer), first_password: false, factor: None },
+                (Some(old), hash) => User {
+                    first_password: old.first_password && hash.is_none(),
+                    hash: hash.unwrap_or(old.hash),
+                    role: role.unwrap_or(old.role),
+                    factor: old.factor,
+                },
             };
             i.users.insert(name.into(), user);
             if password.is_some() {
@@ -279,6 +389,7 @@ impl Door {
             }
             i.users.remove(name);
             i.sessions.retain(|_, s| s.name != name);
+            i.offered.remove(name);
             i.basic.clear();
         }
         self.save_sessions();
@@ -292,6 +403,11 @@ mod tests {
 
     const FIRST: &str = "first-password";
 
+    /// Without a second factor
+    fn sign_in(d: &Door, from: &str, name: &str, password: &str) -> Result<Option<String>, u32> {
+        d.enter(from, name, password, "", true).map(|e| if let Enter::In(cookie, _) = e { Some(cookie) } else { None })
+    }
+
     fn basic(text: &str) -> String {
         format!("Basic {}", STANDARD.encode(text))
     }
@@ -300,8 +416,8 @@ mod tests {
     fn a_cookie_lasts_over_a_restart_and_ends_with_the_password() {
         let dir = tempfile::tempdir().unwrap();
         let door = Door::open(dir.path(), FIRST).unwrap();
-        assert_eq!(door.sign_in("a", "admin", "wrong", false), Ok(None));
-        let (cookie, _) = door.sign_in("a", "admin", FIRST, true).unwrap().unwrap();
+        assert_eq!(sign_in(&door, "a", "admin", "wrong"), Ok(None));
+        let cookie = sign_in(&door, "a", "admin", FIRST).unwrap().unwrap();
         let again = Door::open(dir.path(), "another").unwrap();
         assert_eq!(again.by_cookie(&cookie), Some(Person { name: "admin".into(), role: Role::Admin }));
         for file in ["users.json", "sessions.json"] {
@@ -317,8 +433,8 @@ mod tests {
     fn a_large_letter_in_the_name_does_no_harm() {
         let dir = tempfile::tempdir().unwrap();
         let door = Door::open(dir.path(), FIRST).unwrap();
-        assert!(door.sign_in("a", "Admin", FIRST, false).unwrap().is_some());
-        assert_eq!(door.sign_in("a", "Root", FIRST, false), Ok(None));
+        assert!(sign_in(&door, "a", "Admin", FIRST).unwrap().is_some());
+        assert_eq!(sign_in(&door, "a", "Root", FIRST), Ok(None));
     }
 
     #[test]
@@ -326,10 +442,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let door = Door::open(dir.path(), FIRST).unwrap();
         for n in 0..TRIES {
-            assert_eq!(door.sign_in("a", "admin", &format!("wrong {n}"), false), Ok(None));
+            assert_eq!(sign_in(&door, "a", "admin", &format!("wrong {n}")), Ok(None));
         }
-        assert!(door.sign_in("a", "admin", FIRST, false).is_err());
-        assert!(door.sign_in("b", "admin", FIRST, false).unwrap().is_some());
+        assert!(sign_in(&door, "a", "admin", FIRST).is_err());
+        assert!(sign_in(&door, "b", "admin", FIRST).unwrap().is_some());
     }
 
     #[test]
@@ -339,11 +455,11 @@ mod tests {
         for _ in 0..3 * TRIES {
             assert_eq!(door.by_basic("a", &basic("admin:the-old-one")), Ok(None));
         }
-        assert!(door.sign_in("a", "admin", FIRST, false).unwrap().is_some());
+        assert!(sign_in(&door, "a", "admin", FIRST).unwrap().is_some());
         // A password that was wrong becomes the right one
-        assert_eq!(door.sign_in("a", "admin", "the-next-one", false), Ok(None));
+        assert_eq!(sign_in(&door, "a", "admin", "the-next-one"), Ok(None));
         door.set_user("admin", Some("the-next-one"), None).unwrap();
-        assert!(door.sign_in("a", "admin", "the-next-one", false).unwrap().is_some());
+        assert!(sign_in(&door, "a", "admin", "the-next-one").unwrap().is_some());
     }
 
     #[test]
@@ -373,21 +489,104 @@ mod tests {
     fn a_new_first_password_counts_until_somebody_chose_one() {
         let dir = tempfile::tempdir().unwrap();
         let door = Door::open(dir.path(), FIRST).unwrap();
-        let (cookie, _) = door.sign_in("a", "admin", FIRST, true).unwrap().unwrap();
+        let cookie = sign_in(&door, "a", "admin", FIRST).unwrap().unwrap();
         // The same file, or an empty one, changes nothing.
         assert_eq!((door.follow_first_password(FIRST), door.follow_first_password("")), (Ok(false), Ok(false)));
         assert!(door.by_cookie(&cookie).is_some());
         // The secrets were made anew, the users stayed.
         let again = Door::open(dir.path(), "a-new-first-password").unwrap();
         assert_eq!(again.follow_first_password("a-new-first-password"), Ok(true));
-        assert_eq!(again.sign_in("a", "admin", FIRST, false), Ok(None), "the old one is over");
-        assert!(again.sign_in("a", "admin", "a-new-first-password", false).unwrap().is_some());
+        assert_eq!(sign_in(&again, "a", "admin", FIRST), Ok(None), "the old one is over");
+        assert!(sign_in(&again, "a", "admin", "a-new-first-password").unwrap().is_some());
         assert!(again.by_cookie(&cookie).is_none(), "who came in with the old one must sign in again");
         // A password of one's own is never replaced by the file.
         again.set_user("admin", Some("chosen-by-asha"), None).unwrap();
         let later = Door::open(dir.path(), "a-third-password").unwrap();
         assert_eq!(later.follow_first_password("a-third-password"), Ok(false));
-        assert!(later.sign_in("a", "admin", "chosen-by-asha", false).unwrap().is_some());
-        assert_eq!(later.sign_in("a", "admin", "a-third-password", false), Ok(None));
+        assert!(sign_in(&later, "a", "admin", "chosen-by-asha").unwrap().is_some());
+        assert_eq!(sign_in(&later, "a", "admin", "a-third-password"), Ok(None));
+    }
+
+    fn with_factor(door: &Door) -> (Vec<u8>, Vec<String>) {
+        let secret = door.offer_factor("admin");
+        let spare = door.factor_on("admin", &factor::code(&secret, factor::step(now())), "").unwrap();
+        (secret, spare)
+    }
+
+    #[test]
+    fn with_a_second_factor_the_password_alone_opens_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let program = basic(&format!("admin:{FIRST}"));
+        assert!(door.by_basic("a", &program).unwrap().is_some());
+        let (_, spare) = with_factor(&door);
+        assert_eq!(door.by_basic("a", &program), Ok(None), "also not for a program that was in before");
+        assert_eq!(door.enter("a", "admin", FIRST, "", false), Ok(Enter::Code));
+        assert_eq!(door.enter("a", "admin", "wrong", &spare[0], false), Ok(Enter::No), "the code alone neither");
+        // After a restart too
+        let again = Door::open(dir.path(), FIRST).unwrap();
+        assert!(matches!(again.enter("a", "admin", FIRST, &spare[0], false), Ok(Enter::In(..))));
+        let later = Door::open(dir.path(), FIRST).unwrap();
+        assert_eq!(later.enter("a", "admin", FIRST, &spare[0], false), Ok(Enter::WrongCode), "a used one is over");
+    }
+
+    #[test]
+    fn a_code_from_the_phone_opens_the_door() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let (secret, _) = with_factor(&door);
+        let next = factor::code(&secret, factor::step(now()) + 1);
+        assert!(matches!(door.enter("a", "admin", FIRST, &next, false), Ok(Enter::In(..))));
+        assert_eq!(door.enter("a", "admin", FIRST, &next, false), Ok(Enter::WrongCode));
+    }
+
+    #[test]
+    fn nobody_can_try_out_all_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let (_, spare) = with_factor(&door);
+        for n in 0..TRIES {
+            assert_eq!(door.enter(&format!("computer {n}"), "admin", FIRST, "no-code", false), Ok(Enter::WrongCode));
+        }
+        assert!(door.enter("another", "admin", FIRST, &spare[0], false).is_err(), "it counts for the name, not for the computer");
+    }
+
+    #[test]
+    fn a_second_factor_begins_only_with_a_right_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        assert!(door.factor_on("admin", "123456", "").is_err());
+        door.offer_factor("admin");
+        assert!(door.factor_on("admin", "no-code", "").is_err() && !door.has_factor("admin"));
+    }
+
+    #[test]
+    fn switching_it_on_signs_the_other_devices_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let [here, there] = [(); 2].map(|()| sign_in(&door, "a", "admin", FIRST).unwrap().unwrap());
+        let secret = door.offer_factor("admin");
+        door.factor_on("admin", &factor::code(&secret, factor::step(now())), &here).unwrap();
+        assert!(door.by_cookie(&here).is_some() && door.by_cookie(&there).is_none());
+    }
+
+    #[test]
+    fn a_new_password_does_not_switch_the_second_factor_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        let (_, spare) = with_factor(&door);
+        door.set_user("admin", Some("another-long-one"), None).unwrap();
+        assert_eq!(door.enter("a", "admin", "another-long-one", "", false), Ok(Enter::Code));
+        assert_eq!(door.factor_off_with("admin", "no-code"), Err(None));
+        assert_eq!(door.factor_off_with("admin", &spare[1]), Ok(()));
+        assert!(sign_in(&door, "a", "admin", "another-long-one").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_file_of_users_from_before_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("users.json"), format!(r#"{{"asha":{{"hash":"{}","role":"admin"}}}}"#, hash("long-enough"))).unwrap();
+        let door = Door::open(dir.path(), FIRST).unwrap();
+        assert!(sign_in(&door, "a", "asha", "long-enough").unwrap().is_some());
     }
 }

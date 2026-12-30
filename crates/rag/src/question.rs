@@ -4,7 +4,7 @@
 use crate::index::{local, midnight, zone_concept};
 use crate::text::{is_stop, stem};
 use crate::{Config, Route};
-use chrono::{Datelike, Days, Month, NaiveDate, Timelike, Weekday};
+use chrono::{Datelike, Days, Month, Months, NaiveDate, Timelike, Weekday};
 use chrono_tz::Tz;
 use event_store::glossary::plain;
 use event_store::semantics::Semantics;
@@ -36,6 +36,8 @@ pub struct Question {
     pub setup: bool,
     /// Asks for what led to no alert
     pub quiet: bool,
+    /// Asked for what is beside an area, but nobody told Arivien what is beside it
+    pub no_neighbours: bool,
     /// How an event was answered, as its text says it
     pub answered: Option<&'static str>,
 }
@@ -124,82 +126,329 @@ fn month(word: &str) -> Option<u32> {
     (word.len() >= 3).then(|| word.parse::<Month>().ok()).flatten().map(|m| m.number_from_month())
 }
 
-type When = (Option<(f64, f64)>, Option<(u32, u32)>);
+const LINKS: [&str; 17] =
+    ["in", "during", "of", "for", "since", "until", "till", "before", "after", "from", "to", "through", "and", "between", "or", "the", "month"];
+const TO: [&str; 5] = ["to", "until", "till", "through", "and"];
 
-fn when(w: &mut Words, now: f64, tz: Tz) -> When {
-    let today = local(now, tz).date_naive();
-    let day = |d: NaiveDate| (midnight(d, tz), midnight(d + Days::new(1), tz));
-    let hours = |d: NaiveDate, from: f64, to: f64| (midnight(d, tz) + from * 3600.0, midnight(d, tz) + to * 3600.0);
-    let yesterday = today - Days::new(1);
-    let monday = today - Days::new(today.weekday().num_days_from_monday().into());
-    let (mut range, mut of_day) = (None, None);
+fn small_number(word: &str) -> Option<f64> {
+    let names = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    if matches!(word, "a" | "an") {
+        return Some(1.0);
+    }
+    names.iter().position(|n| *n == word).map(|n| n as f64 + 1.0).or_else(|| word.parse().ok()).filter(|n| *n > 0.0 && *n < 10_000.0)
+}
 
-    // The longest phrases first
-    for (phrase, r) in [
-        ("yesterday morning", hours(yesterday, 5.0, 12.0)),
-        ("yesterday afternoon", hours(yesterday, 12.0, 18.0)),
-        ("yesterday evening", hours(yesterday, 17.0, 24.0)),
-        ("yesterday night", hours(yesterday, 18.0, 30.0)),
-        ("this morning", hours(today, 5.0, 12.0)),
-        ("this afternoon", hours(today, 12.0, 18.0)),
-        ("this evening", hours(today, 17.0, 24.0)),
-        ("last night", hours(yesterday, 18.0, 30.0)),
-        ("tonight", hours(today, 18.0, 30.0)),
-        ("this week", (midnight(monday, tz), midnight(monday + Days::new(7), tz))),
-        ("last week", (midnight(monday - Days::new(7), tz), midnight(monday, tz))),
-        ("yesterday", day(yesterday)),
-        ("today", day(today)),
-        ("last hour", (now - 3600.0, now)),
-        ("past hour", (now - 3600.0, now)),
-    ] {
-        if range.is_none() && w.take(phrase).is_some() {
-            range = Some(r);
+/// "25", "25th"
+fn day_number(word: &str) -> Option<u32> {
+    let word = ["st", "nd", "rd", "th"].iter().find_map(|e| word.strip_suffix(e)).unwrap_or(word);
+    word.parse().ok().filter(|n| (1..=31).contains(n))
+}
+
+/// A date as it was said: perhaps without a year.
+#[derive(Clone, Copy)]
+struct Said {
+    year: Option<i32>,
+    month: u32,
+    day: u32,
+}
+
+/// The days of the site, seen from now. A span is (from, to, how many words said it).
+struct Calendar {
+    now: f64,
+    today: NaiveDate,
+    tz: Tz,
+}
+
+type Span = (f64, f64, usize);
+
+impl Calendar {
+    fn days(&self, from: NaiveDate, to: NaiveDate, n: usize) -> Span {
+        (midnight(from, self.tz), midnight(to, self.tz), n)
+    }
+
+    fn date(&self, t: f64) -> NaiveDate {
+        local(t, self.tz).date_naive()
+    }
+
+    fn whole_month(&self, year: i32, month: u32, n: usize) -> Option<Span> {
+        let from = NaiveDate::from_ymd_opt(year, month, 1)?;
+        Some(self.days(from, from + Months::new(1), n))
+    }
+
+    /// Without a year it is the last time that this date was.
+    fn when(&self, s: Said) -> Option<NaiveDate> {
+        let this = |y| NaiveDate::from_ymd_opt(y, s.month, s.day);
+        match s.year {
+            Some(y) => this(y),
+            // The last 29 February can be some years ago.
+            None => (0..8).filter_map(|back| this(self.today.year() - back)).find(|d| *d <= self.today),
         }
     }
-    for i in 0..w.all.len() {
-        // "last 7 days"
-        if range.is_none() && matches!(w.get(i), "last" | "past") {
-            let unit = match w.get(i + 2).trim_end_matches('s') {
+
+    /// "2026 12 22" (from 2026-12-22), "22 december 2026", "22nd of december", "december 22"
+    fn said(&self, w: &Words, i: usize) -> Option<(Said, usize)> {
+        let year = |i: usize| w.get(i).parse::<i32>().ok().filter(|y| (2000..2100).contains(y));
+        if let (Some(y), Some(month), Some(day)) = (year(i), day_number(w.get(i + 1)), day_number(w.get(i + 2))) {
+            return Some((Said { year: Some(y), month, day }, 3));
+        }
+        let (day, month, n) = if let Some(day) = day_number(w.get(i)) {
+            let of = usize::from(w.get(i + 1) == "of");
+            (day, month(w.get(i + 1 + of))?, 2 + of)
+        } else {
+            (day_number(w.get(i + 1))?, month(w.get(i))?, 2)
+        };
+        let year = year(i + n);
+        Some((Said { year, month, day }, n + usize::from(year.is_some())))
+    }
+
+    /// One period that begins at this word: a day, a part of it, a week, a month, the last hours.
+    fn period(&self, w: &Words, i: usize) -> Option<Span> {
+        let (word, next) = (w.get(i), w.get(i + 1));
+        let day = Days::new(1);
+        let monday = self.today - Days::new(self.today.weekday().num_days_from_monday().into());
+        if word == "day" && next == "before" {
+            let (from, _, n) = self.period(w, i + 2)?;
+            return Some(self.days(self.date(from) - day, self.date(from), n + 2));
+        }
+        if let (Some(count), unit, true) = (small_number(word), next.trim_end_matches('s'), w.get(i + 2) == "ago") {
+            let count = count as u64;
+            return match unit {
+                "hour" => Some((self.now - (count + 1) as f64 * 3600.0, self.now - count as f64 * 3600.0, 3)),
+                "day" => Some(self.today - Days::new(count)).map(|d| self.days(d, d + day, 3)),
+                "week" => Some(self.today - Days::new(count * 7)).map(|d| self.days(d, d + day, 3)),
+                _ => None,
+            };
+        }
+        let last = matches!(word, "last" | "past" | "previous");
+        if last {
+            let unit = |u: &str| match u.trim_end_matches('s') {
                 "minute" => 60.0,
                 "hour" => 3600.0,
                 "day" => 86400.0,
                 "week" => 7.0 * 86400.0,
+                "month" => 30.0 * 86400.0,
+                "year" => 365.0 * 86400.0,
                 _ => 0.0,
             };
-            if let Some(n) = w.get(i + 1).parse::<f64>().ok().filter(|n| unit > 0.0 && *n > 0.0) {
-                range = Some((now - n * unit, now));
-                w.mark(i, 3);
+            // "last 7 days", "past two weeks"
+            if let Some(n) = small_number(next).filter(|_| unit(w.get(i + 2)) > 0.0) {
+                return Some((self.now - n * unit(w.get(i + 2)), self.now, 3));
+            }
+            // "the past week" are seven days, "last week" is the one that ended on Sunday.
+            if unit(next) > 0.0 && (word == "past" || matches!(next, "hour" | "minute")) {
+                return Some((self.now - unit(next), self.now, 2));
             }
         }
-        // "2026 12 22" (from 2026-12-22), "22 december", "december 22"
-        let number = |i: usize| w.get(i).trim_end_matches("st").trim_end_matches("nd").trim_end_matches("rd").trim_end_matches("th").parse::<u32>().ok();
-        let date = match (number(i), number(i + 1), number(i + 2)) {
-            (Some(y), Some(m), Some(d)) if y > 1999 => NaiveDate::from_ymd_opt(y as i32, m, d).map(|d| (d, 3)),
-            _ => {
-                let pair = number(i).zip(month(w.get(i + 1))).or_else(|| month(w.get(i)).zip(number(i + 1)).map(|(m, d)| (d, m)));
-                let year = w.get(i + 2).parse::<i32>().ok().filter(|y| *y > 1999);
-                pair.and_then(|(d, m)| {
-                    // Without a year it is the last time that this date was.
-                    let this = NaiveDate::from_ymd_opt(year.unwrap_or(today.year()), m, d)?;
-                    let date = if year.is_none() && this > today { NaiveDate::from_ymd_opt(today.year() - 1, m, d)? } else { this };
-                    Some((date, if year.is_some() { 3 } else { 2 }))
-                })
+        if last || word == "this" {
+            let back = u32::from(last);
+            let found = match next {
+                "week" => Some((monday - Days::new(7 * u64::from(back)), monday + Days::new(7) - Days::new(7 * u64::from(back)))),
+                "month" => self.today.with_day(1).map(|d| (d - Months::new(back), d + Months::new(1) - Months::new(back))),
+                "year" => self.today.with_ordinal(1).map(|d| (d - Months::new(12 * back), d + Months::new(12) - Months::new(12 * back))),
+                "weekend" => self.weekend(last).map(|d| (d, d + Days::new(2))),
+                _ => None,
+            };
+            if let Some((from, to)) = found {
+                return Some(self.days(from, to, 2));
             }
+            if let Some(m) = month(next) {
+                let mut year = self.today.year() - i32::from(m > self.today.month());
+                if last && m == self.today.month() {
+                    year -= 1;
+                }
+                return self.whole_month(year, m, 2);
+            }
+        }
+        if word == "weekend" {
+            return self.weekend(false).map(|d| self.days(d, d + Days::new(2), 1));
+        }
+        let (date, n) = match (word, next) {
+            ("tonight", _) => return Some(self.part(self.today, "night", 1)?),
+            ("this", part) => return self.part(self.today, part, 2),
+            ("last", "night" | "evening") => return self.part(self.today - day, next, 2),
+            ("today", _) => (self.today, 1),
+            ("yesterday", _) => (self.today - day, 1),
+            _ => match self.said(w, i) {
+                Some((said, n)) => (self.when(said)?, n),
+                None => return self.weekday(w, i).or_else(|| self.month_or_year(w, i)),
+            },
         };
-        if let Some((d, n)) = date.filter(|_| range.is_none()) {
-            range = Some(day(d));
-            w.mark(i, n);
+        // "yesterday evening", "22 december in the morning" stays the whole day
+        self.part(date, w.get(i + n), n + 1).or_else(|| Some(self.days(date, date + day, n)))
+    }
+
+    fn part(&self, d: NaiveDate, part: &str, n: usize) -> Option<Span> {
+        let (from, to) = match part {
+            "morning" => (5.0, 12.0),
+            "afternoon" => (12.0, 18.0),
+            "evening" => (17.0, 24.0),
+            "night" => (18.0, 30.0),
+            _ => return None,
+        };
+        let start = midnight(d, self.tz);
+        Some((start + from * 3600.0, start + to * 3600.0, n))
+    }
+
+    /// The Saturday of the weekend that is now or was last.
+    fn weekend(&self, before: bool) -> Option<NaiveDate> {
+        let since_saturday = (self.today.weekday().num_days_from_monday() + 2) % 7;
+        let on_now = since_saturday < 2;
+        Some(self.today - Days::new(u64::from(since_saturday) + if before && on_now { 7 } else { 0 }))
+    }
+
+    /// "tuesday", "last tuesday", "friday night"
+    fn weekday(&self, w: &Words, i: usize) -> Option<Span> {
+        let last = usize::from(w.get(i) == "last");
+        let wanted = w.get(i + last).parse::<Weekday>().ok().filter(|_| w.get(i + last).len() >= 3)?;
+        let mut back = (self.today.weekday().num_days_from_monday() + 7 - wanted.num_days_from_monday()) % 7;
+        if back == 0 && last > 0 {
+            back = 7;
         }
-        // "on Tuesday", "last Tuesday"
-        if let Some(wanted) = w.get(i).parse::<Weekday>().ok().filter(|_| range.is_none() && w.get(i).len() >= 3) {
-            let last = i > 0 && w.get(i - 1) == "last";
-            let mut back = (today.weekday().num_days_from_monday() + 7 - wanted.num_days_from_monday()) % 7;
-            if back == 0 && last {
-                back = 7;
+        let d = self.today - Days::new(back.into());
+        self.part(d, w.get(i + last + 1), last + 2).or_else(|| Some(self.days(d, d + Days::new(1), last + 1)))
+    }
+
+    /// "december 2026", "in december", "in 2026". "May" alone is mostly another word.
+    fn month_or_year(&self, w: &Words, i: usize) -> Option<Span> {
+        let year = |i: usize| w.get(i).parse::<i32>().ok().filter(|y| (2000..2100).contains(y));
+        let linked = i > 0 && LINKS.contains(&w.get(i - 1));
+        if let Some(m) = month(w.get(i)) {
+            return match year(i + 1) {
+                Some(y) => self.whole_month(y, m, 2),
+                None if linked => self.whole_month(self.today.year() - i32::from(m > self.today.month()), m, 1),
+                None => None,
+            };
+        }
+        let y = year(i).filter(|_| linked)?;
+        Some(self.days(NaiveDate::from_ymd_opt(y, 1, 1)?, NaiveDate::from_ymd_opt(y + 1, 1, 1)?, 1))
+    }
+
+    /// "from 25 to 27 december", "monday to wednesday", "between 24 december and today",
+    /// "25-27 december", "saturday and sunday". `i` is the first word.
+    fn between(&self, w: &Words, i: usize) -> Option<Span> {
+        let lead = usize::from(matches!(w.get(i), "from" | "between"));
+        let the = |k: usize| k + usize::from(w.get(k) == "the");
+        let a = the(i + lead);
+        let joined = |k: usize| TO.contains(&w.get(k)).then(|| the(k + 1));
+        let full = |s: Said, y: i32| NaiveDate::from_ymd_opt(y, s.month, s.day);
+        let dates = |first: Said, last: Said| {
+            let year = first.year.or(last.year);
+            let mut y = year.unwrap_or(self.today.year());
+            if first.year.is_none() && last.year.is_some() && (first.month, first.day) > (last.month, last.day) {
+                y -= 1;
             }
-            let d = today - Days::new(back.into());
-            range = Some(if w.get(i + 1) == "night" { hours(d, 18.0, 30.0) } else { day(d) });
-            w.mark(i, if w.get(i + 1) == "night" { 2 } else { 1 });
+            if year.is_none() && full(first, y)? > self.today {
+                y -= 1;
+            }
+            let from = full(first, y)?;
+            let to = match last.year {
+                Some(z) => full(last, z)?,
+                None => full(last, y).filter(|d| *d >= from).or_else(|| full(last, y + 1))?,
+            };
+            (from <= to).then(|| (from, to + Days::new(1)))
+        };
+        let first = self.said(w, a);
+        let found = if let Some((first, n)) = first {
+            // "25 december to 2 january", "december 25 to 27", "december 25-27"
+            let b = joined(a + n);
+            match b.and_then(|b| self.said(w, b).map(|(s, m)| (s, b + m))) {
+                Some((last, end)) => dates(first, last).map(|d| (d, end)),
+                None => {
+                    let k = b.unwrap_or(a + n);
+                    let before_day = month(w.get(a)).is_some();
+                    let day = day_number(w.get(k)).filter(|d| before_day && *d > first.day);
+                    day.and_then(|day| dates(first, Said { day, ..first })).map(|d| (d, k + 1))
+                }
+            }
+        } else if let Some(day) = day_number(w.get(a)) {
+            // "25 to 27 december". Without a word between: only after "from" or at the begin.
+            let near = lead > 0 || i == 0 || LINKS.contains(&w.get(i - 1)) || w.get(i - 1) == "on";
+            let b = joined(a + 1).or_else(|| near.then_some(a + 1));
+            b.and_then(|b| self.said(w, b).map(|(s, m)| (s, b + m)))
+                .filter(|(last, _)| day < last.day)
+                .and_then(|(last, end)| dates(Said { day, ..last }, last).map(|d| (d, end)))
+        } else {
+            None
+        };
+        if let Some(((from, to), end)) = found {
+            return Some(self.days(from, to, end - i));
+        }
+        let (mut from, first_end, n) = self.period(w, a)?;
+        let word = w.get(a + n);
+        let b = if word == "or" { the(a + n + 1) } else { joined(a + n)? };
+        let (last_from, to, m) = self.period(w, b)?;
+        let words = b + m - i;
+        if matches!(word, "and" | "or") && w.get(i) != "between" {
+            // Two days next to each other are one span, "monday and friday" are not.
+            return match (first_end == last_from, to == from) {
+                (true, _) => Some((from, to, words)),
+                (_, true) => Some((last_from, first_end, words)),
+                _ => None,
+            };
+        }
+        if from > last_from && w.get(a).parse::<Weekday>().is_ok() {
+            from = midnight(self.date(from) - Days::new(7), self.tz);
+        }
+        (from < to).then_some((from, to, words))
+    }
+
+    /// "since friday", "since 3pm yesterday", "before 25 december", "until monday"
+    fn open(&self, w: &Words, i: usize) -> Option<Span> {
+        let word = w.get(i);
+        if !matches!(word, "since" | "after" | "before" | "until" | "till") {
+            return None;
+        }
+        let a = i + 1 + usize::from(w.get(i + 1) == "the");
+        // An exact moment: the hour before the day, or behind it
+        let hour_first = clock(w, a).and_then(|(m, n)| {
+            let b = a + n + usize::from(w.get(a + n) == "on");
+            self.period(w, b).map(|(from, _, k)| (from + f64::from(m) * 60.0, b + k - i))
+        });
+        let moment = hour_first.or_else(|| {
+            let (from, to, n) = self.period(w, a).filter(|(from, to, _)| to - from > 82_000.0 && to - from < 91_000.0)?;
+            let at = usize::from(w.get(a + n) == "at");
+            // "25 december 10" could be anything: only "10:00", "10am" or "at 10"
+            let clear = at == 1 || w.get(a + n).contains(':') || w.get(a + n).ends_with('m') || matches!(w.get(a + n + 1), "am" | "pm");
+            let (m, k) = clock(w, a + n + at).filter(|_| clear && from < to)?;
+            Some((from + f64::from(m) * 60.0, a + n + at + k - i))
+        });
+        let (from, to, n) = match moment {
+            Some((t, n)) => (t, t, n),
+            None => match self.period(w, a) {
+                Some((from, to, n)) => (from, to, a + n - i),
+                // "since 3 days"
+                None => {
+                    let n = small_number(w.get(a)).filter(|_| word == "since")?;
+                    let unit = match w.get(a + 1).trim_end_matches('s') {
+                        "hour" => 3600.0,
+                        "day" => 86400.0,
+                        "week" => 7.0 * 86400.0,
+                        _ => return None,
+                    };
+                    (self.now - n * unit, self.now, a + 2 - i)
+                }
+            },
+        };
+        match word {
+            "since" => (from <= self.now).then_some((from, self.now, n)),
+            "after" => Some((to, self.now.max(to), n)),
+            "before" => Some((0.0, from, n)),
+            _ => Some((0.0, to, n)),
+        }
+    }
+}
+
+type When = (Option<(f64, f64)>, Option<(u32, u32)>);
+
+fn when(w: &mut Words, now: f64, tz: Tz) -> When {
+    let c = Calendar { now, today: local(now, tz).date_naive(), tz };
+    let (mut range, mut of_day) = (None, None);
+    for i in 0..w.all.len() {
+        let free = |n: usize| w.used[i..(i + n).min(w.all.len())].iter().all(|u| !u);
+        if let Some((from, to, n)) = [c.open(w, i), c.between(w, i), c.period(w, i)].into_iter().flatten().find(|s| free(s.2)) {
+            range = Some((from, to));
+            w.mark(i, n);
+            break;
         }
     }
     for i in 0..w.all.len() {
@@ -246,7 +495,9 @@ impl Question {
         q.count = COUNT.iter().any(|p| w.take(p).is_some());
         q.quiet = QUIET.iter().any(|p| w.take(p).is_some());
         q.answered = ANSWERED.iter().find(|(p, _)| w.take(p).is_some()).map(|(_, state)| *state);
-        let nearby = c.words.nearby.iter().any(|p| w.take(p).is_some());
+        let nearby = c.words.nearby.iter().find(|p| w.take(p).is_some());
+        // "Near the gate" means the gate too, "next to the gate" does not.
+        let beside = nearby.is_some_and(|p| ["next to", "beside", "adjacent"].contains(&p.as_str()));
         for p in c.words.summary.iter().chain(["look like".into(), "looked like".into()].iter()) {
             w.take(p);
         }
@@ -328,10 +579,12 @@ impl Question {
         if zones.is_empty() {
             zones = wide;
         }
-        if nearby && !zones.is_empty() {
+        if nearby.is_some() && !zones.is_empty() {
             let id = |z: &str| format!("<{}>", event_store::gates::iri("zone", z));
-            zones = s.zones().map(|(z, _)| z).filter(|z| zones.iter().any(|near| graph.has(&id(near), &arv("adjacentTo"), &id(z)))).map(String::from).collect();
-            q.zones = Some(zones);
+            let around: BTreeSet<String> =
+                s.zones().map(|(z, _)| z).filter(|z| zones.iter().any(|near| graph.has(&id(near), &arv("adjacentTo"), &id(z)))).map(String::from).collect();
+            q.no_neighbours = beside && around.is_empty();
+            q.zones = Some(if beside && !around.is_empty() { around } else { &zones | &around });
         } else if !zones.is_empty() {
             q.zones = Some(zones);
         }
@@ -346,17 +599,28 @@ impl Question {
                 q.event_types = event_type("VehicleDwell").map(|t| [t].into());
             }
         }
+        // "People who waited" stayed for long. In a closed area each stay counts, so that nobody
+        // who was there is left out.
+        let people = !q.labels.is_empty() && q.labels.iter().all(|l| l == "Person");
+        if people && q.event_types.is_none() && !document {
+            let before = q.rest.len();
+            q.rest.retain(|w| !["wait", "stood", "stay"].contains(&stem(w).as_str()));
+            if q.rest.len() < before {
+                let closed = q.zones.is_some().then_some("UnauthorizedPresence");
+                q.event_types = Some(["Loitering", "PotentialConcealment"].into_iter().chain(closed).filter_map(event_type).collect());
+            }
+        }
 
         let narrow = q.zones.is_some() || q.cameras.is_some() || q.event_types.is_some() || !q.labels.is_empty() || q.answered.is_some() || q.quiet;
         // "Which cameras saw a truck" asks for events, "which cameras look for trucks" does not.
         let looks = q.words.iter().any(|w| ["look", "looks", "watch", "watches"].contains(&w.as_str()));
         let events = q.range.is_some() || q.clock.is_some() || q.answered.is_some() || q.quiet || !looks && (q.event_types.is_some() || !q.labels.is_empty());
-        q.setup = setup && !events && !document && !s.about.is_empty();
+        q.setup = setup && !events && !document;
         q.route = if !c.flags.routing {
             Route::Semantic
         } else if document || q.setup {
             Route::Document
-        } else if nearby && q.zones.is_some() {
+        } else if nearby.is_some() && q.zones.is_some() {
             Route::Graph
         } else if summary && !narrow && q.clock.is_none() && c.flags.summaries {
             Route::Summary

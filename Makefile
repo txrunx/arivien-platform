@@ -11,7 +11,7 @@ CARGO := $(shell command -v cargo || echo docker run --rm -v "$(CURDIR)":/src -v
 FILES := -v "$(CURDIR)/semantics":/files:ro -e SEMANTICS_DIR=/files
 export ARIVIEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
-.PHONY: install phone phone-test user audit security secrets fmt up-core up-full down logs health smoke acceptance settings-test test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace quarantine rag-index rag-eval rag-eval-report lint dependency-audit ci
+.PHONY: install phone phone-test user audit security secrets fmt up-core up-full down logs health smoke acceptance settings-test backup-test test test-golden backup restore policy-check semantics-validate shacl-check kg-infer trace quarantine rag-index rag-eval rag-eval-report lint dependency-audit ci
 
 secrets:
 	sh scripts/init-secrets.sh
@@ -50,6 +50,9 @@ install:
 # Settings, users and Home Assistant
 settings-test:
 	sh scripts/settings-test.sh
+# Encrypted? Can it be put back? Services stop for a moment
+backup-test:
+	sh scripts/backup-test.sh
 test:
 	$(CARGO) test --release --locked
 test-golden:

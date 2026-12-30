@@ -145,3 +145,38 @@ fn a_bus_that_the_camera_calls_a_truck_is_found_with_a_note() {
     let a = ask(&b, "How many buses waited at the dock yesterday?", None, &|_, _, _| Ok(true));
     assert!(!a.abstained && a.answer.contains("all vehicles are listed") && a.citations.len() == 2, "{}", a.answer);
 }
+
+#[test]
+fn a_new_installation_says_what_is_missing() {
+    let b = built();
+    let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let (cameras, areas) = (ask("Which cameras are there?"), ask("Which areas are there?"));
+    assert!(!cameras.abstained && cameras.answer.contains("No camera is set up"), "{}", cameras.answer);
+    assert!(!areas.abstained && areas.answer.contains("stock room") && areas.answer.contains("zones.yaml"), "{}", areas.answer);
+}
+
+#[test]
+fn a_corrected_word_is_told() {
+    let b = built();
+    let ask = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true));
+    let a = ask("truk at the loadng dock yesterday");
+    assert!(a.answer.contains(r#""truk" as "truck""#), "{}", a.answer);
+    assert!(!ask("trucks at the loading dock yesterday").answer.contains("I read"));
+}
+
+#[test]
+fn an_area_that_does_not_exist_is_named() {
+    let b = built();
+    for t in ["What happened on the roof?", "What happened on the roof yesterday?", "Who was on the roof on 1 November?"] {
+        let a = ask(&b, t, None, &|_, _, _| Ok(true));
+        assert_eq!((a.reason, a.answer.contains("about roof")), (Some("not_covered"), true), "{t}: {}", a.answer);
+    }
+}
+
+#[test]
+fn near_an_area_is_the_area_too() {
+    let b = built();
+    let refs = |t: &str| ask(&b, t, None, &|_, _, _| Ok(true)).citations.into_iter().map(|c| c.ref_id).collect::<Vec<_>>();
+    assert!(refs("Who was near the stock room this week?").contains(&"e01:unauthorized_presence".to_string()));
+    assert!(!refs("Who was next to the stock room this week?").contains(&"e01:unauthorized_presence".to_string()));
+}

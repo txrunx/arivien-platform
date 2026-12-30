@@ -1,6 +1,6 @@
 # The sentences around the evidence. No language model writes here: the evidence itself is
 # quoted word for word. SEAM: a prompt for a local model belongs next to this file.
-version: "answers-1.2.0"
+version: "answers-1.3.0"
 nothing_found: "I found no stored event or document for this. Only events that passed the rules are stored for questions, so this does not prove that nothing happened."
 not_covered: "I cannot answer this: nothing in the events or documents is about {words}. Ask about what the cameras reported or about the rules of this place, for example: What happened today?"
 private: "I cannot answer this. Arivien does not store names, faces, number plates or passwords for questions."
@@ -9,3 +9,5 @@ scope_unavailable: "I cannot answer now: the rule that limits a question to this
 proves_nothing: "Only what a rule asks for becomes an event, so this does not prove that nothing happened."
 now: "These are the events of the last ten minutes. What the cameras see at this moment is on the page Live."
 called_car: "The camera program often calls a truck or a bus \"car\", so all vehicles are listed here."
+read_as: "I read {words}. If that is wrong, please ask again in other words."
+no_neighbours: "Nobody has told Arivien which areas lie next to each other, so this is about the area itself."

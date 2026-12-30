@@ -6,7 +6,7 @@ const STOP: &str = "a an and any are as at be been but by can could did do does 
  me my no not of on or our out show tell give list find see saw seen that the their them then there these they this those to us was we were what \
  when where which who whom why will with would you your please about happen happened happening anything something everything event events alert \
  alerts come came go went all ever just also during while between around many much often times time number count total camera cameras zone zones \
- area areas site last recent recently latest newest first since ago day days hour hours night week weeks after before until than more most say says";
+ area areas site too last recent recently latest newest first since ago day days hour hours night week weeks month months year years after before until till than more most say says";
 
 pub fn is_stop(word: &str) -> bool {
     STOP.split_whitespace().any(|s| s == word)
@@ -96,6 +96,23 @@ pub fn distance(a: &str, b: &str) -> usize {
     row[b.len()].min(3)
 }
 
+/// Is `w` a typing mistake of `k`? A short word with one other letter is mostly another word:
+/// "roof" is no "room" and "near" is no "bear". A letter that is missing, too much or swapped is.
+pub fn mistyped(w: &str, k: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (w.chars().collect(), k.chars().collect());
+    let differ: Vec<usize> = if a.len() == b.len() { (0..a.len()).filter(|&i| a[i] != b[i]).collect() } else { vec![] };
+    if let [i, j] = differ[..] {
+        if j == i + 1 && a[i] == b[j] && a[j] == b[i] {
+            return true;
+        }
+    }
+    match a.len() {
+        0..6 => a.len() != b.len() && distance(w, k) == 1,
+        6 => distance(w, k) == 1,
+        _ => distance(w, k) <= 2,
+    }
+}
+
 /// Roughly how many tokens a language model would count.
 pub fn tokens(text: &str) -> usize {
     text.len().div_ceil(4)
@@ -124,6 +141,16 @@ mod tests {
     #[test]
     fn a_typing_mistake_is_near() {
         assert_eq!((distance("loadng", "loading"), distance("dock", "dock"), distance("cat", "loading")), (1, 0, 3));
+    }
+
+    #[test]
+    fn another_word_is_no_typing_mistake() {
+        for (w, k) in [("truk", "truck"), ("trukc", "truck"), ("loadng", "loading"), ("yesteday", "yesterday"), ("doock", "dock")] {
+            assert!(mistyped(w, k), "{w} {k}");
+        }
+        for (w, k) in [("roof", "room"), ("near", "bear"), ("lock", "dock"), ("trick", "truck"), ("coat", "boat"), ("kitchen", "truck"), ("", "dock")] {
+            assert!(!mistyped(w, k), "{w} {k}");
+        }
     }
 
     #[test]

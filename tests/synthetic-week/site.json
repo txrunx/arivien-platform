@@ -1,0 +1,230 @@
+{
+ "site": {
+  "name": "Synthetic Pharma Plant",
+  "industry": "pharma",
+  "timezone": "Asia/Kolkata",
+  "hours": [
+   "mon-sat 08:00-20:00"
+  ],
+  "closed_on": [
+   "2026-12-25"
+  ]
+ },
+ "cameras": [
+  {
+   "name": "Gate camera",
+   "address": "rtsp://192.0.2.11/s",
+   "watch": [
+    "person",
+    "vehicle"
+   ],
+   "areas": [
+    {
+     "name": "Main gate",
+     "kind": "counted",
+     "seconds": 5,
+     "points": [
+      [
+       0.05,
+       0.1
+      ],
+      [
+       0.45,
+       0.1
+      ],
+      [
+       0.45,
+       0.9
+      ],
+      [
+       0.05,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": []
+    },
+    {
+     "name": "Dispatch bay",
+     "kind": "loading",
+     "seconds": 300,
+     "points": [
+      [
+       0.55,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.9
+      ],
+      [
+       0.55,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": []
+    }
+   ]
+  },
+  {
+   "name": "Store camera",
+   "address": "rtsp://192.0.2.12/s",
+   "watch": [
+    "person"
+   ],
+   "areas": [
+    {
+     "name": "Narcotics store",
+     "kind": "closed",
+     "seconds": 5,
+     "points": [
+      [
+       0.05,
+       0.1
+      ],
+      [
+       0.45,
+       0.1
+      ],
+      [
+       0.45,
+       0.9
+      ],
+      [
+       0.05,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": []
+    },
+    {
+     "name": "Finished goods",
+     "kind": "valuable",
+     "seconds": 60,
+     "points": [
+      [
+       0.55,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.9
+      ],
+      [
+       0.55,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": []
+    }
+   ]
+  },
+  {
+   "name": "Corridor camera",
+   "address": "rtsp://192.0.2.13/s",
+   "watch": [
+    "person",
+    "animal"
+   ],
+   "areas": [
+    {
+     "name": "Clean room door",
+     "kind": "watched",
+     "seconds": 5,
+     "points": [
+      [
+       0.05,
+       0.1
+      ],
+      [
+       0.45,
+       0.1
+      ],
+      [
+       0.45,
+       0.9
+      ],
+      [
+       0.05,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": [
+      "animal"
+     ]
+    },
+    {
+     "name": "Corridor",
+     "kind": "waiting",
+     "seconds": 120,
+     "points": [
+      [
+       0.55,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.1
+      ],
+      [
+       0.9500000000000001,
+       0.9
+      ],
+      [
+       0.55,
+       0.9
+      ]
+     ],
+     "hours": "always",
+     "also": []
+    }
+   ]
+  },
+  {
+   "name": "Lab camera",
+   "address": "rtsp://192.0.2.14/s",
+   "watch": [
+    "person"
+   ],
+   "areas": [
+    {
+     "name": "Compounding room",
+     "kind": "closed",
+     "seconds": 5,
+     "points": [
+      [
+       0.3,
+       0.1
+      ],
+      [
+       0.7,
+       0.1
+      ],
+      [
+       0.7,
+       0.9
+      ],
+      [
+       0.3,
+       0.9
+      ]
+     ],
+     "hours": "site",
+     "also": []
+    }
+   ]
+  }
+ ]
+}

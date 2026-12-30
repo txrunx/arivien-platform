@@ -8,6 +8,7 @@ and how to report a hole: see [SECURITY.md](../SECURITY.md).
 ```bash
 make security                                # on the running stack, takes a few seconds
 ADMIN=name:password make security            # when admin has a password of its own
+CODE=123456 ADMIN=name:password make security   # when this login asks for a code
 MIN=75 make security                         # fails below 75 points
 ```
 
@@ -50,21 +51,20 @@ The whole: from 90 strong, from 75 good, from 50 basic, below that weak.
 
 ## 8.4 What is missing now
 
-A new installation of this version reaches **82 of 98 points: 83 of 100, good**. Every must is met.
-These cost the rest, the most useful first:
+A new installation of this version reaches **88 of 98 points: 89 of 100, good**. With codes for every
+administrator it is 90 of 100, strong. Every must is met. These cost the rest, the most useful first:
 
 | Gap | Points | What would close it |
 |---|---|---|
 | No test from outside | 3 | A penetration test by somebody who did not build it |
-| A second factor for administrators | 2 | Codes from an app at the login |
-| Who looked at a clear picture or video is not recorded | 2 | A record in the store, with a page |
-| Database, pictures and backups are not encrypted | 2 | Encrypt the disk of the computer now. Later: encrypted backups |
+| Administrators without a second step | 1 | **Your account**, for each of them. Off after the installation, because nobody has scanned a code yet |
+| Database and pictures are not encrypted | 1 | Encrypt the disk of the computer |
 | Services inside talk without TLS and passwords | 2 | A certificate for each service |
 | Everybody sees all cameras | 1 | Cameras for each login |
-| `caddy` works as root in its container, without rights | 1 | A user of its own |
 | Secrets do not change by themselves | 1 | A command that replaces them one after the other |
-| Steps on GitHub are not fixed to an exact version | 1 | The commit in place of `@v4` |
 | No signed list of what is in an image | 1 | SBOM and signature when images are published |
+
+With the profile `frigate` one more point is missing: the camera program works as root in its container.
 
 **What it cannot say:** a high number is not a proof. It looks for the holes that are on the list and
 no others.

@@ -5,7 +5,7 @@ set -eu
 users="arivien-normalizer arivien-guardrails arivien-harness arivien-console arivien-notifier arivien-gateway arivien-settings arivien-home frigate operator mock-camera"
 cd "$(dirname "$0")/.."
 mosquitto=$(sed -n 's/^ *image: \(eclipse-mosquitto:.*\)/\1/p' docker-compose.yml | head -1)
-mkdir -p secrets certs
+mkdir -p secrets certs/cloud-test    # Docker would make a missing folder, and then it belongs to root
 chmod 700 secrets certs    # the files must be readable for other users inside the containers
 
 new=0
@@ -15,7 +15,7 @@ done
 for name in grafana_admin caddy_admin; do
   [ -s "secrets/$name" ] || openssl rand -hex 12 > "secrets/$name"
 done
-for name in console_proxy_key frigate_proxy_key approval_key model_key; do
+for name in console_proxy_key frigate_proxy_key approval_key model_key backup_key; do
   [ -s "secrets/$name" ] || openssl rand -hex 32 > "secrets/$name"
 done
 [ -s secrets/phone.json ] || echo "{}" > secrets/phone.json    # no phone yet: make phone

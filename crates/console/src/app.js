@@ -12,7 +12,7 @@ function h(tag,props,...kids){
   e.append(...kids.flat(9).filter(x=>x!=null&&x!==false&&x!==''));return e;
 }
 const svg=(tag,props,...kids)=>{h.svg=true;try{return h(tag,props,...kids)}finally{h.svg=false}};
-const shapes={home:'M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6',live:'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3',bell:'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',chart:'M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-3',ask:'M4 5h16v11H9l-5 4zM9 10h6',place:'M4 21V8l8-5 8 5v13zM9 21v-6h6v6',area:'M4 6 14 4l6 7-3 9-11-2zM4 6l2 12',phone:'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',house:'M3 11 12 4l9 7M6 9v11h12V9M9 14a3 3 0 0 1 6 0M12 14v3',users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6',gear:'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',out:'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',video:'M4 5h16v14H4zM10 9l5 3-5 3z',menu:'M4 7h16M4 12h16M4 17h16',check:'M5 12l5 5 9-10',plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6 6 18',moon:'M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',undo:'M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-3',save:'M12 4v11M7 11l5 5 5-5M5 20h14',key:'M14 10a4 4 0 1 0-3.5 4L13 14h2v-2h2v-2h3V7h-3z'};
+const shapes={eye:'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',home:'M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6',live:'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3',bell:'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',chart:'M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-3',ask:'M4 5h16v11H9l-5 4zM9 10h6',place:'M4 21V8l8-5 8 5v13zM9 21v-6h6v6',area:'M4 6 14 4l6 7-3 9-11-2zM4 6l2 12',phone:'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',house:'M3 11 12 4l9 7M6 9v11h12V9M9 14a3 3 0 0 1 6 0M12 14v3',users:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6M18 14a6.5 6.5 0 0 1 3.5 6',gear:'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',out:'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',video:'M4 5h16v14H4zM10 9l5 3-5 3z',menu:'M4 7h16M4 12h16M4 17h16',check:'M5 12l5 5 9-10',plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6 6 18',moon:'M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',undo:'M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-3',save:'M12 4v11M7 11l5 5 5-5M5 20h14',key:'M14 10a4 4 0 1 0-3.5 4L13 14h2v-2h2v-2h3V7h-3z'};
 const icon=n=>svg('svg',{class:'i',viewBox:'0 0 24 24','aria-hidden':'true'},svg('path',{d:shapes[n]}));
 
 async function api(path,body,method){
@@ -63,7 +63,7 @@ function menu(){
   const a=(href,ic,text,n)=>{const on=current===href||(href==='setup/cameras'&&current==='setup/camera');return h('a',{href:'#/'+href,'aria-current':on&&'page'},icon(ic),text,n?h('span',{class:'n'},n):null)};
   $('nav').replaceChildren(a('','home','Overview'),a('live','live','Live'),a('alerts','bell','Alerts',alerts.waiting),a('reports','chart','Reports'),a('ask','ask','Ask'),
     a('video','video','Recordings'),a('app','phone','App'),
-    ...isAdmin()?[h('h2',{},'Settings'),a('setup/place','place','This place'),a('setup/cameras','live','Cameras'),a('setup/areas','area','Areas'),a('setup/phone','phone','Phone alerts'),a('setup/home','house','Home Assistant'),a('setup/users','users','Users'),a('setup/system','gear','System')]:[]);
+    ...isAdmin()?[h('h2',{},'Settings'),a('setup/place','place','This place'),a('setup/cameras','live','Cameras'),a('setup/areas','area','Areas'),a('setup/phone','phone','Phone alerts'),a('setup/home','house','Home Assistant'),a('setup/users','users','Users'),a('setup/views','eye','Who looked'),a('setup/system','gear','System')]:[]);
   $('site').textContent=site.site||'';$('topname').textContent=site.site||'Arivien';
   $('me').replaceChildren(h('a',{href:'#/account'},icon('key'),h('span',{},site.person,h('small',{},({admin:'administrator',guard:'answers alerts',viewer:'looks only'}[site.role]||'')))),
     btnPlain('moon','Light or dark',()=>{const dark=matchMedia('(prefers-color-scheme:dark)').matches,now=localStorage.look||(dark?'dark':'light');look(now==='dark'?'light':'dark')}),
@@ -372,8 +372,35 @@ pages.account=box=>{
     e.preventDefault();say.textContent='';if($('new').value!==$('again').value)return say.textContent='The two new passwords are not the same.';
     const phoneWasOn=!!localStorage.device;go.disabled=true;try{await api('/settings/api/password',{old:$('old').value,new:$('new').value});delete localStorage.device;if(phoneWasOn)try{await messagesOn((await api('/settings/api/app')).key)}catch(x){toast(x.message)}await refresh();toast('Your password is changed. Other devices must sign in again, and switch the messages of the app on again.');location.hash='#/'}catch(x){say.textContent=x.message}go.disabled=false;
   }},f('old','Password now','current-password'),f('new','New password, at least 10 letters','new-password'),f('again','New password again','new-password'),h('div',{class:'f'},say),go));
-  box.lastChild.style.maxWidth='460px';
+  box.lastChild.style.maxWidth='460px';box.append(h('br'),factorPanel());
 };
+// Codes from an app on the phone, asked for at every sign-in.
+function factorPanel(){
+  const box=h('section',{class:'panel'});box.style.maxWidth='460px';
+  const line=(id,label,props)=>h('div',{class:'f'},h('label',{for:id},label),h('input',{id,required:true,...props}));
+  const digits={autocomplete:'one-time-code',inputmode:'numeric',maxlength:20};
+  /** A form with one field. `f` gets what was typed. */
+  const form=(field,go,f)=>{const err=h('p',{class:'err'}),b=h('button',{class:'btn go'},go);
+    return h('form',{onsubmit:async e=>{e.preventDefault();err.textContent='';b.disabled=true;try{await f(e.target.querySelector('input').value)}catch(x){err.textContent=x.message}b.disabled=false}},field,h('div',{class:'f'},err),b)};
+  const ask=b=>api('/settings/api/factor',b),title=h('h2',{},'A second step at the sign-in');
+  const draw=()=>{
+    if(site.spare_codes!=null)return box.replaceChildren(title,h('p',{},pill('On','ok'),' Your password alone opens nothing.'),
+      h('p',{class:site.spare_codes<3?'note':'hint'},many(site.spare_codes,'spare code')+' left. For new ones switch it off and on again.'),h('br'),
+      form(line('factoroff','Code from the app, or a spare code',digits),'Switch it off',async code=>{await ask({do:'off',code});await refresh();toast('Now the password alone is enough again.');draw()}));
+    box.replaceChildren(title,h('p',{},'Besides the password, Arivien then asks for a code from an app on your phone, such as Google Authenticator, Microsoft Authenticator or Aegis. It works without the internet.'),
+      isAdmin()?h('p',{class:'hint'},'Best for every administrator: they can change everything.'):'',h('br'),
+      form(line('factorpw','Your password',{type:'password',autocomplete:'current-password'}),'Begin',async password=>{const r=await ask({do:'new',password});scan(r)}));
+  };
+  const scan=r=>{
+    const qr=h('div',{class:'qr'});
+    if(r.qr){const doc=new DOMParser().parseFromString(r.qr,'image/svg+xml').documentElement;doc.setAttribute('role','img');doc.setAttribute('aria-label','Code for the app');qr.append(doc)}
+    box.replaceChildren(title,h('p',{},'1. Scan this with the app on your phone.'),qr,h('p',{class:'hint'},'Or type this key into the app: ',h('code',{},r.secret.match(/.{1,4}/g).join(' '))),h('br'),
+      form(line('factoron','2. The code that the app shows now',digits),'Switch it on',async code=>{const {spare}=await ask({do:'on',code});await refresh();done(spare)}));
+  };
+  const done=spare=>box.replaceChildren(title,h('p',{class:'note'},'Write these spare codes down and keep them away from the phone. Each one opens the door once when the phone is gone. They are not shown again.'),
+    h('div',{class:'code'},spare.join('\n')),h('br'),btn('I have them',draw,'go'));
+  draw();return box;
+}
 
 async function refresh(){site=await api('/settings/api/public');menu()}
 async function pulse(){

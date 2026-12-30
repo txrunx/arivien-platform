@@ -155,7 +155,7 @@ impl Config {
         if b.top_k == 0 || b.max_rerank < b.top_k || b.max_context_tokens == 0 || !(1..=5).contains(&b.max_loops) || !(0.0..=1.0).contains(&c.min_relevance) {
             return Err("retrievers.yaml: a budget makes no sense".into());
         }
-        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable", "proves_nothing", "now", "called_car"]
+        match ["nothing_found", "not_covered", "private", "other_site", "scope_unavailable", "proves_nothing", "now", "called_car", "read_as", "no_neighbours"]
             .iter()
             .find(|k| !c.sentences.contains_key(**k))
         {
@@ -221,6 +221,7 @@ impl Engine<'_> {
             return self.quiet(&q, &query.filters, limit).map_err(|e| e.to_string());
         }
         let mut found;
+        let mut read_as = vec![];
         loop {
             used.max_loops += 1;
             let started = Instant::now();
@@ -231,14 +232,17 @@ impl Engine<'_> {
                 break;
             }
             // Nothing relevant: perhaps a typing mistake, or the answer is in a document.
-            if let Some(better) = self.repair(&q.words, &cameras) {
+            if let Some((better, changed)) = self.repair(&q.words, &q.rest, &cameras) {
                 q = read(&better);
+                read_as = changed;
             } else if q.route == Route::Structured && !found.missing.is_empty() {
                 q.route = Route::Document;
             } else {
                 break;
             }
         }
+        // People see what became of their words, also when nothing is found.
+        let read_as = if read_as.is_empty() { String::new() } else { format!("\n{}", self.config.sentence("read_as", &read_as)) };
         // Many camera programs, Frigate's own model too, call a truck a car.
         let mut wider = false;
         let one_kind = !q.labels.is_empty() && !q.labels.contains("Vehicle") && q.labels.iter().all(|l| self.semantics.glossary.is_a(l, "Vehicle"));
@@ -255,6 +259,7 @@ impl Engine<'_> {
             if reason == "nothing_found" && matches!(q.route, Route::Structured | Route::Graph) {
                 a.answer = self.nothing(&q, &query.filters).map_err(|e| e.to_string())?;
             }
+            a.answer += &read_as;
             return Ok(a);
         }
         let mut kept: Vec<(f32, Chunk)> = vec![];
@@ -285,6 +290,10 @@ impl Engine<'_> {
         if wider {
             answer += &format!("\n{}", self.config.sentence("called_car", &[]));
         }
+        if q.no_neighbours {
+            answer += &format!("\n{}", self.config.sentence("no_neighbours", &[]));
+        }
+        answer += &read_as;
         if q.now {
             answer += &format!("\n{}", self.config.sentence("now", &[]));
         }
@@ -294,10 +303,15 @@ impl Engine<'_> {
     /// What was looked for, in words: an answer "nothing" is worth little without it.
     fn wanted(&self, q: &Question, f: &Filter) -> String {
         let plain = |x: &str| self.semantics.called(x);
-        let mut out: Vec<String> = vec![];
-        out.extend(q.event_types.iter().flatten().map(|t| event_store::title(t).to_lowercase()));
-        out.extend(q.labels.iter().map(|l| self.semantics.glossary.labels(l).first().cloned().unwrap_or_else(|| l.to_lowercase())));
-        let mut out = if out.is_empty() { "event".to_string() } else { out.join(" or ") };
+        let kinds = q.event_types.iter().flatten().map(|t| event_store::title(t).to_lowercase()).collect::<Vec<_>>().join(" or ");
+        let things = q.labels.iter().map(|l| self.semantics.glossary.labels(l).first().cloned().unwrap_or_else(|| l.to_lowercase()));
+        let things = things.collect::<Vec<_>>().join(" or ");
+        let mut out = match (things.is_empty(), kinds.is_empty()) {
+            (true, true) => "event".to_string(),
+            (true, false) => kinds,
+            (false, true) => things,
+            (false, false) => format!("{things} ({kinds})"),
+        };
         for (word, names) in [("in", &f.zones), ("on camera", &f.cameras)] {
             if let Some(names) = names {
                 out += &format!(" {word} {}", names.iter().map(|n| plain(n)).collect::<Vec<_>>().join(", "));
@@ -307,7 +321,8 @@ impl Engine<'_> {
             out += &format!(" that {}", state.replace("answered", "was answered").replace("confirmed", "was confirmed"));
         }
         if let Some((from, to)) = f.range {
-            out += &format!(" from {} to {}", clock(from, self.semantics.timezone()), clock(to, self.semantics.timezone()));
+            let (from_text, to) = (clock(from, self.semantics.timezone()), clock(to, self.semantics.timezone()));
+            out += &if from > 0.0 { format!(" from {from_text} to {to}") } else { format!(" before {to}") };
         }
         if let Some((from, to)) = q.clock {
             out += &format!(" between {:02}:{:02} and {:02}:{:02}", from / 60, from % 60, to / 60 % 24, to % 60);
@@ -434,6 +449,9 @@ impl Engine<'_> {
     /// The cameras and areas as they are set up: those that the question names, or all of them.
     fn setup(&self, q: &Question, extra: &RagFilters, limit: RagBudget) -> rusqlite::Result<Found> {
         let about = &self.semantics.about;
+        if about.is_empty() {
+            return Ok(self.not_set_up(q));
+        }
         let camera = |id: &str| extra.camera.as_deref().map_or_else(|| q.cameras.as_ref().is_some_and(|c| c.contains(id)), |c| c == id);
         let area = |id: &str| extra.zone.as_deref().map_or_else(|| q.zones.as_ref().is_some_and(|z| z.contains(id)), |z| z == id);
         let of_areas = q.words.iter().any(|w| ["area", "areas", "zone", "zones"].contains(&w.as_str()));
@@ -456,6 +474,20 @@ impl Engine<'_> {
         Ok(Found { evidence: found.into_iter().take(limit.top_k).map(|c| (1.0, c)).collect(), total, compared: total.min(limit.max_rerank), missing })
     }
 
+    /// A new installation: nobody has saved a camera on the pages yet.
+    fn not_set_up(&self, q: &Question) -> Found {
+        let areas = q.words.iter().any(|w| ["area", "areas", "zone", "zones"].contains(&w.as_str()));
+        let text = if areas {
+            let names: Vec<_> = self.semantics.zones().map(|(z, _)| self.semantics.called(z)).collect();
+            format!("No area is drawn on the settings pages yet. Until then the areas of the file zones.yaml count: {}", names.join(", "))
+        } else {
+            "No camera is set up on the settings pages yet. An administrator adds the first one on the page Cameras".to_string()
+        };
+        let kind = if areas { "area" } else { "camera" };
+        let c = Chunk { kind: "document".into(), ref_id: index::setup_ref(kind, ""), site: self.semantics.site().into(), text, ..Default::default() };
+        Found { evidence: vec![(1.0, c)], total: 1, compared: 1, missing: vec![] }
+    }
+
     /// Exact filters. What the filters do not explain must be in the text of the events.
     fn listed(&self, q: &Question, f: &Filter, limit: RagBudget) -> rusqlite::Result<Found> {
         let mut all = self.index.list(f)?;
@@ -466,7 +498,15 @@ impl Engine<'_> {
             all.retain(|c| c.text.ends_with(state));
         }
         // "Loading dock" also asks for the camera of that name, so its words count as known.
-        let missing: Vec<String> = q.rest.iter().filter(|w| !all.is_empty() && !all.iter().any(|c| about(c).contains(&stem(w)))).cloned().collect();
+        // When nothing fits, all events say whether anybody has heard of a word: "nothing on the
+        // roof" would be a wrong answer when no area is called so.
+        let everything = if all.is_empty() && !q.rest.is_empty() {
+            self.index.list(&Filter { site: f.site.clone(), kinds: f.kinds.clone(), ..Default::default() })?
+        } else {
+            vec![]
+        };
+        let known: BTreeSet<String> = if all.is_empty() { &everything } else { &all }.iter().flat_map(about).collect();
+        let missing: Vec<String> = q.rest.iter().filter(|w| !known.is_empty() && !known.contains(&stem(w))).cloned().collect();
         if !missing.is_empty() {
             return Ok(Found { evidence: vec![], total: 0, compared: all.len().min(limit.max_rerank), missing });
         }
@@ -537,6 +577,16 @@ impl Engine<'_> {
         let mut best: Vec<(f32, Chunk)> =
             points.into_values().filter(|(_, c)| q.clock.is_none_or(|h| c.starts.is_none_or(|s| within(s, h, self.semantics.timezone())))).collect();
         best.sort_by(index::best_then_newest);
+        // One camera or area of the settings only answers a question that is about it, and never
+        // how often something happened.
+        let how_often = q.count && (q.range.is_some() || q.clock.is_some());
+        best.retain(|(_, c)| {
+            let one = c.ref_id.strip_prefix("doc:settings#camera-").or_else(|| c.ref_id.strip_prefix("doc:settings#area-"));
+            one.is_none_or(|id| {
+                let named = [&q.zones, &q.cameras].into_iter().flatten().any(|ids| ids.contains(id));
+                !how_often && (named || stems(self.semantics.about.name(id).unwrap_or(id)).iter().any(|s| terms.contains(s)))
+            })
+        });
         best.truncate(limit.max_rerank);
         let compared = best.len();
 
@@ -590,8 +640,10 @@ impl Engine<'_> {
         0.7 * covered + 0.15 * in_head + 0.15 * cosine(asked, &self.embedder.embed(&c.text)).max(0.0)
     }
 
-    /// Replaces words that nobody knows by the nearest word that is known.
-    fn repair(&self, words: &[String], cameras: &[String]) -> Option<String> {
+    /// Replaces words that nobody knows by the nearest word that is known: the new question, and
+    /// "truk as truck" for each change. `unknown` are the words that nothing explained: "near"
+    /// has a meaning, so it never becomes "bear".
+    fn repair(&self, words: &[String], unknown: &[String], cameras: &[String]) -> Option<(String, Vec<String>)> {
         let g = &self.semantics.glossary;
         let mut known: BTreeSet<String> =
             self.semantics.zones().flat_map(|(z, _)| text::words(&z.replace('_', " "))).chain(cameras.iter().flat_map(|c| text::words(c))).collect();
@@ -600,27 +652,27 @@ impl Engine<'_> {
         known.extend(g.words().flat_map(text::words));
         known.extend(self.config.words.document.iter().chain(&self.config.words.summary).flat_map(|w| text::words(w)));
         known.extend(
-            ["yesterday", "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "night", "week", "camera"]
+            ["yesterday", "today", "tonight", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "night", "week", "camera", "month"]
                 .map(String::from),
         );
+        known.extend(["january", "february", "august", "september", "october", "november", "december"].map(String::from));
         let stems: BTreeSet<String> = known.iter().map(|w| stem(w)).collect();
-        let mut changed = false;
+        let mut changed = vec![];
         let better = words.iter().map(|w| {
-            if w.len() < 4 || text::is_stop(w) || stems.contains(&stem(w)) {
+            if w.len() < 4 || !unknown.contains(w) || text::is_stop(w) || stems.contains(&stem(w)) {
                 return w.clone();
             }
-            let most = if w.len() >= 7 { 2 } else { 1 };
-            let near = known.iter().map(|k| (distance(w, k), k)).filter(|(d, k)| *d <= most && k.len() >= 4).min();
+            let near = known.iter().filter(|k| k.len() >= 4 && text::mistyped(w, k)).map(|k| (distance(w, k), k)).min();
             near.map_or_else(
                 || w.clone(),
                 |(_, k)| {
-                    changed = true;
+                    changed.push(format!("\"{w}\" as \"{k}\""));
                     k.clone()
                 },
             )
         });
         let better = better.collect::<Vec<_>>().join(" ");
-        changed.then_some(better)
+        (!changed.is_empty()).then_some((better, changed))
     }
 
     /// For questions about this answer later. Kept in the index file, on site.

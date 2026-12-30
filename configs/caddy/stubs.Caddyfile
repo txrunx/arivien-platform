@@ -1,4 +1,5 @@
-# Tests only: a pretend Frigate, a pretend vision model and a pretend cloud.
+# Tests only: a pretend Frigate and a pretend vision model. The pretend cloud is in
+# stubs-cloud.Caddyfile and joins when scripts/cloud-test-certs.sh made its certificates.
 {
 	admin off
 	auto_https off
@@ -22,15 +23,4 @@
 	header Content-Type application/json
 	respond `{"choices":[{"message":{"content":"One person carries a large box, plate KA05."}}],"usage":{"total_tokens":300}}`
 }
-# It takes only a site with a certificate, and prints what it got.
-https://site-stub:8443 {
-	tls /certs/server.crt /certs/server.key {
-		client_auth {
-			mode require_and_verify
-			trust_pool file /certs/ca.crt
-		}
-	}
-	log
-	log_append body {http.request.body}
-	respond 200
-}
+import /stubs/{$CLOUD:no-cloud}*.Caddyfile

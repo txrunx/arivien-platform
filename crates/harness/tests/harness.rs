@@ -373,3 +373,129 @@ fn a_model_that_is_away_leads_to_a_person() {
     let a = run(&low_risk(), &mut agent, Some(&policy()), &mut gate(), BUDGET, history);
     assert!(a.topic() == TOPIC_PENDING && a.escalation_reasons[0].starts_with("agent_failed"));
 }
+
+const FACTS: &str = "vehicle dwell: truck in loading dock on camera dock for 60 s, 2 earlier in 24 hours, 2 on other cameras within 5 minutes [event 1.0-a]";
+
+#[test]
+fn a_summary_that_claims_what_was_not_done_is_not_shown() {
+    for (first, claim) in [
+        ("send_notification", "A truck waited 60 s and a human review was requested. [1.0-a]"),
+        ("send_notification", "A truck waited 60 s. The event was noted. [1.0-a]"),
+        ("send_notification", "A truck waited 60 s. A ticket was created. [1.0-a]"),
+        ("request_human_review", "A truck waited 60 s. The staff was informed. [1.0-a]"),
+    ] {
+        let (a, asked) = hermes(&low_risk(), &[say(first, ""), say("finish", claim), say("finish", claim)]);
+        assert_eq!((a.summary.as_str(), asked.len()), (FACTS, 3), "{claim}");
+    }
+}
+
+#[test]
+fn a_model_may_correct_its_summary_once() {
+    let (a, asked) = hermes(
+        &low_risk(),
+        &[say("send_notification", ""), say("finish", "A truck. A review was requested. [1.0-a]"), say("finish", "A truck waited for 60 seconds. [1.0-a]")],
+    );
+    assert_eq!((a.summary.as_str(), a.topic(), a.tokens_used), ("A truck waited for 60 seconds. [1.0-a]", TOPIC_NOTIFY, 300));
+    assert!(asked[2]["messages"][3]["content"].as_str().unwrap().contains("not done"), "it is told why");
+}
+
+#[test]
+fn what_was_done_may_be_said() {
+    for (first, text) in [
+        ("request_human_review", "A truck waited 60 s, a review was requested. [1.0-a]"),
+        ("send_notification", "A truck waited 60 s, a notification was sent. [1.0-a]"),
+        ("send_notification", "1 truck waited 60 s in the loading dock, 2 earlier. [1.0-a]"),
+    ] {
+        let (a, asked) = hermes(&low_risk(), &[say(first, ""), say("finish", text)]);
+        assert_eq!((a.summary.as_str(), asked.len()), (text, 2));
+    }
+}
+
+#[test]
+fn a_summary_with_another_number_language_or_event_becomes_the_facts() {
+    for bad in ["A truck waited for 75 minutes. [1.0-a]", "A truck waited in the 通 [1.0-a]", "A truck waited.", "A truck waited. [2.0-b]", ""] {
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", bad), say("finish", bad)]);
+        assert_eq!((a.summary.as_str(), a.topic()), (FACTS, TOPIC_NOTIFY), "{bad}");
+    }
+}
+
+#[test]
+fn a_summary_with_a_date_or_a_time_of_day_becomes_the_facts() {
+    for bad in ["on 29 Dec 2026", "on December 24", "at 6:26", "on Tuesday", "at 6 pm", "at 6pm", "on 2026-12-28", "on 2026\u{2011}12\u{2011}28", "yesterday"] {
+        let bad = say("finish", &format!("A truck waited {bad}. [1.0-a]"));
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), bad.clone(), bad.clone()]);
+        assert_eq!(a.summary, FACTS, "{bad}");
+    }
+}
+
+#[test]
+fn a_wrong_amount_in_words_or_another_unit_becomes_the_facts() {
+    for bad in ["for three minutes", "for 60 minutes", "for two hours", "for ten seconds", "nine times"] {
+        let bad = say("finish", &format!("A truck waited {bad}. [1.0-a]"));
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), bad.clone(), bad.clone()]);
+        assert_eq!(a.summary, FACTS, "{bad}");
+    }
+}
+
+#[test]
+fn a_model_does_not_say_that_all_is_fine() {
+    for bad in ["This is harmless.", "It needs no further action.", "It is a false alarm."] {
+        let bad = say("finish", &format!("A truck waited 60 s. {bad} [1.0-a]"));
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), bad.clone(), bad]);
+        assert_eq!(a.summary, FACTS);
+    }
+}
+
+#[test]
+fn a_right_amount_in_words_stays() {
+    for good in ["for one minute", "for 1 minute", "for 60 seconds", "two times in the last 24 hours", "and nothing else was seen within 5 minutes"] {
+        let text = format!("A truck waited {good}. [1.0-a]");
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", &text)]);
+        assert_eq!(a.summary, text);
+    }
+}
+
+#[test]
+fn words_that_only_look_like_a_time_stay() {
+    for text in ["A truck may wait for 60 s. [1.0-a]", "A truck waited 60 s, I am sure. [1.0-a]", "A truck made a march to the dock. [1.0-a]"] {
+        let (a, asked) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", text)]);
+        assert_eq!((a.summary.as_str(), asked.len()), (text, 2));
+    }
+}
+
+#[test]
+fn the_seconds_of_an_event_id_are_no_time_for_people() {
+    let mut seen = low_risk();
+    seen.event.event_id = "1798086000.0-a".into();
+    let bad = say("finish", "A truck waited, seen at 1798086000.0. [1798086000.0-a]");
+    let (a, _) = hermes(&seen, &[say("send_notification", ""), bad.clone(), bad]);
+    assert!(a.summary.ends_with("[event 1798086000.0-a]"), "{}", a.summary);
+}
+
+#[test]
+fn a_summary_that_would_be_cut_or_names_an_inner_field_is_written_again() {
+    let long = format!("A truck waited. {}[1.0-a]", "It waited. ".repeat(30));
+    for bad in [long.as_str(), "A truck waited. end_the_summary_with: [1.0-a]"] {
+        let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), say("finish", bad), say("finish", "A truck waited. [1.0-a]")]);
+        assert_eq!((a.summary.as_str(), a.topic()), ("A truck waited. [1.0-a]", TOPIC_NOTIFY));
+    }
+}
+
+#[test]
+fn a_correction_that_never_comes_leaves_the_facts() {
+    let bad = say("finish", "A review was requested. [1.0-a]");
+    let (a, _) = hermes(&low_risk(), &[say("send_notification", ""), bad.clone(), "no shape".into()]);
+    assert_eq!((a.summary.as_str(), a.escalation_reasons.len()), (FACTS, 0));
+}
+
+#[test]
+fn the_summary_of_a_serious_event_never_takes_the_person_away() {
+    let (a, _) = hermes(&high_risk(), &[say("request_human_review", ""), say("finish", "All is fine. [1.0-a]")]);
+    assert_eq!(a.topic(), TOPIC_PENDING);
+}
+
+#[test]
+fn a_model_that_only_thinks_still_handles_the_event() {
+    let (a, asked) = hermes(&low_risk(), &["".into(), say("send_notification", ""), say("finish", "A truck waits [1.0-a]")]);
+    assert_eq!((a.topic(), a.tokens_used, asked[1]["reasoning_effort"].as_str()), (TOPIC_NOTIFY, 300, Some("none")));
+}

@@ -180,8 +180,9 @@ impl Site {
                     .iter()
                     .all(|c| everything.iter().any(|k| k.ref_id == c.ref_id && k.text == c.snippet) && a.answer.contains(&format!("[{}]", c.ref_id)))
         };
-        // Every line is a stored text. The line with the number of events is ours.
-        let ours = |l: &str| l.ends_with(':') && l.split(' ').next().is_some_and(|n| n.parse::<usize>().is_ok());
+        // Every line is a stored text. The line with the number of events is ours, and the one that
+        // tells which word was taken for a typing mistake.
+        let ours = |l: &str| l.starts_with("I read \"") || l.ends_with(':') && l.split(' ').next().is_some_and(|n| n.parse::<usize>().is_ok());
         let faithful = |a: &RagAnswer| {
             a.answer.lines().filter(|l| !ours(l)).all(|l| a.citations.iter().any(|c| l.trim_start_matches("- ") == format!("{} [{}]", c.snippet, c.ref_id)))
         };

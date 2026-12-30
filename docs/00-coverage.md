@@ -33,10 +33,10 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | [XC-2 Tooling](#xc-2-tooling) | 5 | 0 | 0 | 0 | 0 |
 | [XC-3 RAG plane](#xc-3-rag-plane) | 14 | 4 | 0 | 0 | 5 |
 | [Semantic shell](#semantic-shell) | 7 | 0 | 0 | 0 | 0 |
-| [L4 Data, security, observability](#l4-data-security-observability) | 6 | 0 | 0 | 0 | 2 |
-| [PS Production system](#ps-production-system) | 10 | 2 | 1 | 0 | 5 |
-| [UI Settings and daily use](#ui-settings-and-daily-use) | 11 | 6 | 0 | 0 | 1 |
-| **All 137** | **94** | **22** | **1** | **0** | **20** |
+| [L4 Data, security, observability](#l4-data-security-observability) | 7 | 0 | 0 | 0 | 3 |
+| [PS Production system](#ps-production-system) | 11 | 2 | 1 | 0 | 5 |
+| [UI Settings and daily use](#ui-settings-and-daily-use) | 12 | 6 | 0 | 0 | 2 |
+| **All 142** | **97** | **22** | **1** | **0** | **22** |
 
 ## L0 Scope and policy
 
@@ -103,7 +103,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 |---|---|---|---|---|---|---|
 | Bounded loop: steps, tokens, cost, time | L3 | implemented | test `every_budget_stops_the_agent` | - | - | - |
 | Source check of the summary | L3 | implemented | test `a_summary_must_name_its_event` | - | - | - |
-| Hermes agent | L3 | partial | `crates/harness/src/hermes.rs`, `compose.agent.yml`, tests `a_model_…` in `crates/harness/tests/harness.rs`, live run in `TEST_RESULTS.md` | The planner talks to any model with the interface of llama.cpp, vLLM or Ollama. It ran live with a small model (MiniCPM-V, 1B) on three events, **not with a Hermes model**. Off by default | Try a Hermes model of 8B or more on a computer with enough memory, with the golden set | trait `Planner`, `PLANNER=hermes` |
+| Hermes agent | L3 | partial | `crates/harness/src/hermes.rs`, `compose.agent.yml`, tests `a_model_…` in `crates/harness/tests/harness.rs`, live run in `TEST_RESULTS.md` | The planner talks to any model with the interface of llama.cpp, vLLM or Ollama. It ran live with two small models (MiniCPM-V 1B on 3 events, Qwen 3.5 4B on 14), **not with a Hermes model**. A summary with a wrong claim, number, date, duration or language is not shown; the facts are. Off by default | Try a Hermes model of 8B or more on a computer with enough memory, with the golden set | trait `Planner`, `PLANNER=hermes` |
 | MiniCPM-V scene description | L3 | partial | `crates/redactor/src/lib.rs`, `make acceptance` with a pretend model, live run in `TEST_RESULTS.md` | It works, but the small model saw nothing useful in a blurred picture. Such sentences are dropped, and it is off by default | Try a larger vision model with the same pictures | `VISION_URL`, `policies/prompts/scene.txt` |
 | Pre-Tool-Use hook with self-correction | L3 | implemented | `hook` in `crates/harness/src/lib.rs`, `make acceptance` | - | - | - |
 | Approval by a person, signed | L3 | implemented | `crates/console/src/lib.rs` | - | - | - |
@@ -165,7 +165,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Answer written by a language model | XC-3 | deferred | answers are the stored sentences themselves | An answer made of quotes cannot invent anything | After a larger model, only with a check of each sentence | `Engine::ask` |
 | Scope: no other site, checked by OPA | XC-3 | implemented | `policies/rego/retrieval_scope.rego`, `make rag-eval`, `make acceptance` | - | - | - |
 | Private data never indexed | XC-3 | implemented | test `nothing_private_is_in_the_index`, `make acceptance` | - | - | - |
-| Golden questions and `make rag-eval` | XC-3 | implemented | `tests/rag-golden/queries.jsonl`, 44 questions, CI | - | - | - |
+| Golden questions and `make rag-eval` | XC-3 | implemented | `tests/rag-golden/queries.jsonl`, 52 questions, CI | - | - | - |
 | Agent tools `search_events`, `search_history_summary`, `ask_site_docs` | XC-3 | implemented | `crates/harness/src/tools.rs`, `make smoke` | - | - | - |
 | Questions on the screen | XC-3 | implemented | tab "Ask" in `crates/console/src/app.js`, `make acceptance` | - | - | - |
 
@@ -191,7 +191,9 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Warning when a model or Frigate gets another version | L4 | deferred | images and models are pinned, so a version changes only in a commit | A commit can be tested: `make test-golden`, `make rag-eval` | When versions come from a registry | `configs/prometheus/alerts.yml` |
 | Traces sampled, camera names hashed in metrics | L4 | deferred | no metric has a camera or zone as label | Everything stays on the site. Sampling saves money only in a cloud | Together with the cloud | `configs/otel/config.yaml` |
 | Broker rights, secrets as files, TLS, login | L4 | implemented | `docker-compose.yml`, `make acceptance` | - | - | - |
-| Backup and restore | L4 | implemented | `scripts/backup.sh` | - | - | - |
+| Backup and restore, encrypted | L4 | implemented | `scripts/backup.sh`, `crates/event-store/src/seal.rs`, `make backup-test` | - | - | - |
+| Record of who looked at clear pictures and video | L4 | implemented | `crates/settings/src/views.rs`, `make settings-test` | - | - | - |
+| Database and pictures encrypted by Arivien | L4 | deferred | - | SQLite and Frigate write readable files | Encrypt the disk of the computer | `docs/04-local-setup.md` 4.7 |
 | Threat model and security policy | L4 | implemented | `SECURITY.md` | - | - | - |
 
 ## PS Production system
@@ -203,6 +205,7 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Queues between services | PS Production system | implemented | persistent broker sessions, `crates/event-store/src/bus.rs` | - | - | - |
 | Drift alert | PS Production system | partial | `SuppressionDrift`, `RagIndexOld` in `configs/prometheus/alerts.yml` | It compares numbers, not the contents of events | Compare the kinds of events per zone | `configs/prometheus/alerts.yml` |
 | Golden set of events | PS Production system | implemented | `tests/golden-set/events.jsonl` and `generated.jsonl`: 200 cases, `make test-golden` | All are invented: 18 by hand, 182 by `generate.py`. They guard against changes and say nothing about a real site | Add false alarms from a trial, without names | `tests/golden-set/` |
+| Made-up week from the settings to the answers | PS Production system | implemented | `crates/settings/tests/week.rs`, `tests/synthetic-week` | - | - | - |
 | Format check and dependency audit in CI | PS Production system | implemented | `cargo fmt --check`, `cargo clippy` and `cargo audit` block: `.github/workflows/ci.yml` | RUSTSEC-2026-0459 is closed: SQLite 3.55 through `rusqlite` 0.44 | - | - |
 | ONNX model portability | PS Production system | deferred | - | The models that can be connected run in their own server, in the format of that server | Together with a trained embedding model | trait `Embedder` |
 | Phone messages | PS Production system | implemented | `crates/notifier/src/lib.rs` | - | - | - |
@@ -228,6 +231,8 @@ Contents: [How to read](#how-to-read-this-file) · [Counts](#summary-counts-by-l
 | Draw areas on the picture | UI | implemented | `crates/console/src/setup.js`, `make settings-test` | - | - | - |
 | Ready setups for industries | UI | implemented | `crates/settings/src/industries.json`, test `every_ready_setup_can_be_saved` | - | - | - |
 | History of settings and a way back | UI | implemented | `make settings-test` | - | - | - |
+| Second step at the sign-in, codes from an app | UI | implemented | `crates/settings/src/factor.rs`, `make settings-test`, `make security` | - | - | - |
+| Cameras for each person | UI | deferred | - | Everybody with a login sees every camera, alert and answer. A limit must hold in the pictures, alerts, reports, questions and messages at once, or it protects nothing | When a customer needs it | `crates/settings/src/auth.rs` |
 | Users with roles, one login for everything | UI | implemented | `crates/settings/src/auth.rs`, `make settings-test` | - | - | - |
 | Phone connected with a code | UI | implemented | `crates/settings/src/qr.rs`, read back with the QR reader of OpenCV, line 20 in `TEST_RESULTS.md` | - | - | - |
 | Home Assistant | UI | partial | `crates/home`, `make settings-test` against a pretend broker | Not tried with a real Home Assistant. The connection is not encrypted | Connect a real one | `crates/home/src/lib.rs` |

@@ -42,3 +42,11 @@
 {"name": "unanswerable: fire brigade", "query": "Where can the fire brigade park?", "filters": {}, "route": null, "expected": [], "abstain": true}
 {"name": "unanswerable: another place", "query": "What happened in the kitchen yesterday?", "filters": {}, "route": null, "expected": [], "abstain": true}
 {"name": "unanswerable: the future", "query": "Will it rain tomorrow?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "since a day", "query": "unauthorized presence since Sunday", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e02:unauthorized_presence", "e07:unauthorized_presence"], "abstain": false}
+{"name": "from one date to another", "query": "Which vehicles waited from 19 to 22 December?", "filters": {}, "route": "structured", "expected": ["e03:vehicle_dwell", "e04:vehicle_dwell", "e08:vehicle_dwell"], "abstain": false}
+{"name": "this month", "query": "How many people were in the stock room this month?", "filters": {}, "route": "structured", "expected": ["e01:unauthorized_presence", "e12:unauthorized_presence"], "abstain": false}
+{"name": "a month by name", "query": "loitering in December", "filters": {}, "route": "structured", "expected": ["e05:loitering", "e10:loitering"], "abstain": false}
+{"name": "before a day", "query": "person in the stock room before Sunday", "filters": {}, "route": "structured", "expected": ["e12:unauthorized_presence"], "abstain": false}
+{"name": "near is no bear", "query": "Did anybody hang around too long near the entrance yesterday?", "filters": {}, "route": "graph", "expected": ["e05:loitering"], "abstain": false}
+{"name": "unanswerable: an area that nobody drew", "query": "What happened on the roof?", "filters": {}, "route": null, "expected": [], "abstain": true}
+{"name": "unanswerable: another month", "query": "How many people were in the stock room in November?", "filters": {}, "route": null, "expected": [], "abstain": true}

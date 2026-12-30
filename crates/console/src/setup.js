@@ -336,9 +336,20 @@ pages['setup/users']=async box=>{
     const go=btn(u?'Save':'Add',async()=>{err.textContent='';try{await change({name:n.value.trim(),role,...pw.value&&{password:pw.value}},u?'Saved.':n.value+' can sign in now.');$('dialog').close()}catch(e){err.textContent=e.message}},'go');
     dialog([h('h2',{},u?u.name:'Add a user'),field('Name to sign in',n,'Small letters and numbers'),field('Password',pw,u?'A new password signs this person out everywhere.':'Give it to the person now. It is not shown again.'),h('div',{class:'f'},h('span',{class:'l'},'May do'),cards(role,roles,v=>role=v)),h('div',{class:'f'},err),h('div',{class:'end'},btn('Cancel',()=>$('dialog').close()),go)]);
   };
-  const draw=()=>list.replaceChildren(h('div',{class:'panel scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'Name'),h('th',{},'May do'),h('th'))),h('tbody',{},S.users.map(u=>h('tr',{},h('td',{},h('b',{},u.name),u.name===site.person?' (you)':'',u.first_password&&h('div',{},pill('Still uses the first password','warn'))),h('td',{},roles.find(r=>r[0]===u.role)[1]),
-    h('td',{},h('div',{class:'row'},btn('Change',()=>edit(u)),u.name!==site.person&&btn('Remove',()=>confirmBox('Remove '+u.name+'?','This person is signed out at once. Their old answers stay in the record.','Remove',()=>change({do:'remove',name:u.name},'Removed.').catch(e=>toast(e.message))),'bad')))))))));
+  const draw=()=>list.replaceChildren(h('div',{class:'panel scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'Name'),h('th',{},'May do'),h('th'))),h('tbody',{},S.users.map(u=>h('tr',{},h('td',{},h('b',{},u.name),u.name===site.person?' (you)':'',u.first_password&&h('div',{},pill('Still uses the first password','warn')),u.factor?h('div',{},pill('Password and code','ok')):u.role==='admin'&&h('div',{},pill('Password only','warn'))),h('td',{},roles.find(r=>r[0]===u.role)[1]),
+    h('td',{},h('div',{class:'row'},btn('Change',()=>edit(u)),u.factor&&u.name!==site.person&&btn('Phone is gone',()=>confirmBox('Switch the codes of '+u.name+' off?','Then the password alone is enough. Do this only when you know that '+u.name+' asked for it.','Switch off',()=>change({do:'factor_off',name:u.name},'The codes are off.').catch(e=>toast(e.message)))),u.name!==site.person&&btn('Remove',()=>confirmBox('Remove '+u.name+'?','This person is signed out at once. Their old answers stay in the record.','Remove',()=>change({do:'remove',name:u.name},'Removed.').catch(e=>toast(e.message))),'bad')))))))));
   box.append(head('Users','Give everybody an own login. Then you can see who answered an alert.',btn('Add a user',()=>edit(),'go','plus')),list);draw();
+};
+
+// ---- who looked ----
+pages['setup/views']=async box=>{
+  const {views,days}=await api('/settings/api/views'),who=h('select',{'aria-label':'Person'},h('option',{value:''},'Everybody'),[...new Set(views.map(v=>v.person))].sort().map(n=>h('option',{value:n},n)));
+  const what={live:'Live picture',film:'Recording',photo:'Clear photo of an alert',video:'Video of an alert',recorder:'Camera program'},rows=h('tbody');
+  const which=v=>v.what==='live'||v.what==='film'?cameraName(v.which)+(v.span?', '+clock(v.span[0])+' to '+clock(v.span[1]):''):v.what==='recorder'?'All cameras':'Seen '+clock(parseFloat(v.which));
+  const draw=()=>rows.replaceChildren(...views.filter(v=>!who.value||v.person===who.value).map(v=>h('tr',{},h('td',{},clock(v.at)),h('td',{},h('b',{},v.person)),h('td',{},what[v.what]||v.what),h('td',{},which(v)))));
+  who.onchange=draw;
+  box.append(head('Who looked','Everybody who saw a picture or video that is not blurred. The same person at the same thing counts once in ten minutes. Kept for '+days+' days.',views.length?who:''),
+    views.length?h('div',{class:'panel scroll'},h('table',{},h('thead',{},h('tr',{},['When','Who','What','Which'].map(t=>h('th',{},t)))),rows)):h('div',{class:'panel empty'},h('b',{},'Nobody has looked yet'),'Blurred pictures of alerts are not listed here.'));draw();
 };
 
 // ---- system ----

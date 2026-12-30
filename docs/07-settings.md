@@ -149,6 +149,22 @@ different wrong passwords the login waits five minutes. A name may be written wi
 capital letters, a password may not. Nobody can sign in any more?
 `make user LOGIN=admin ROLE=admin` gives a new password.
 
+**A second step.** Under **Your account** everybody can switch on codes from an app on the phone, such as
+Google Authenticator or Aegis (TOTP, RFC 6238). It works without the internet. From then on the password alone
+opens nothing. It is off after the installation, and every administrator should switch it on.
+
+- Eight spare codes are shown once. Each one works in place of the phone, one time.
+- Phone and spare codes gone? Another administrator: **Users > Phone is gone**. Nobody else there?
+  `make user LOGIN=name` on the computer gives a new password and switches the codes off.
+- Five wrong codes, then five minutes of waiting, from whatever computer they come.
+- Programs that send name and password with every request cannot give a code. Give them a login of their own
+  with the role that they need.
+
+**Who looked** lists who saw a picture or video that is not blurred, and when. The same person at the same
+camera counts once in ten minutes. The camera program on `:8444` counts as a whole. The test picture while
+an administrator sets a camera up is not in the list. It is kept for 180 days. When the disk is full, the
+picture is shown all the same, and the log says so.
+
 **From version 0.5:** logins in `secrets/caddy_users` are not taken over. Add these people again.
 
 ## 7.8 Alerts and reports
@@ -171,7 +187,7 @@ the numbers to compare hours and days, not as an exact count of visitors.
    second. If a camera changed, Frigate starts again: **no camera watches for about half a minute.**
 
 The page **System** lists the last 30 versions, and each one can be brought back. The backup holds the
-settings and the camera passwords: keep it safe.
+settings and the camera passwords. It is encrypted.
 
 Before the first save the site runs with the files in `semantics/` and `configs/frigate/config.yml`.
 Afterwards they are only the base: ontology, limits and hardware come from there, while cameras, areas

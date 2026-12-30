@@ -42,6 +42,7 @@ make up-core     # passwords, images, start
 make health      # wait until everything is healthy
 make smoke       # a pretend person must lead to an alert
 make settings-test   # settings, roles and Home Assistant
+make backup-test     # backups are encrypted and can be restored
 ```
 
 The screen is at https://localhost:8443. The browser warns about the self-made certificate, until you

@@ -4,7 +4,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 
-arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.3.0" .
+arv:glossary a skos:ConceptScheme ; owl:versionInfo "glossary-1.4.0" .
 
 # ---- what a camera sees. The words include Frigate's own labels ----
 arv:Person a skos:Concept ; skos:prefLabel "person"@en ;
@@ -51,7 +51,7 @@ arv:PotentialConcealment a skos:Concept ; skos:prefLabel "potential concealment"
   skos:altLabel "concealment"@en, "pickup"@en, "shoplifting"@en, "long stay at valuable goods"@en ;
   skos:exactMatch arv:potential_concealment .
 arv:Loitering a skos:Concept ; skos:prefLabel "loitering"@en ;
-  skos:altLabel "loiter"@en, "loiterer"@en, "hanging around"@en, "lingering"@en ; skos:exactMatch arv:loitering .
+  skos:altLabel "loiter"@en, "loiterer"@en, "hanging around"@en, "hang around"@en, "hung around"@en, "hang around too long"@en, "hanging around too long"@en, "hung around too long"@en, "lingering"@en ; skos:exactMatch arv:loitering .
 arv:VehicleDwell a skos:Concept ; skos:prefLabel "vehicle dwell"@en ;
   skos:altLabel "dwell"@en, "vehicle dwell anomaly"@en, "waiting truck"@en ; skos:exactMatch arv:vehicle_dwell .
 arv:PersonEntered a skos:Concept ; skos:prefLabel "person entered"@en ;

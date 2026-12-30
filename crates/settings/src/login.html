@@ -13,6 +13,8 @@
     <input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     <label for="password">Password</label>
     <input id="password" type="password" autocomplete="current-password" required>
+    <div id="second" hidden><label for="code">Code from the app on your phone</label>
+    <input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="20" spellcheck="false"></div>
     <label class="stay"><input id="stay" type="checkbox"> Stay signed in on this device for 30 days</label>
     <p id="error" role="alert" hidden></p>
     <button id="go">Sign in</button>
@@ -23,6 +25,9 @@
     <p>It has nothing to do with a database, a camera or Windows.</p></details>
   <details class="help"><summary>Password forgotten?</summary>
     <p>An administrator can give you a new one under Users. Nobody can sign in any more? On the computer that runs Arivien:</p>
+    <pre>sh scripts/add-user.sh admin admin</pre></details>
+  <details class="help"><summary>The phone with the codes is gone?</summary>
+    <p>Use one of your spare codes in its place. Without them another administrator can switch the codes off for you under Users. Is there nobody else? On the computer that runs Arivien, this gives a new password and switches the codes off:</p>
     <pre>sh scripts/add-user.sh admin admin</pre></details>
   <details class="help"><summary>The browser says "not secure"</summary>
     <p>The connection is encrypted. The browser only does not know this site, because no outside company vouches for a computer in your own network. You can go on.</p>

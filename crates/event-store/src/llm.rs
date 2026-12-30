@@ -3,6 +3,8 @@
 
 use crate::env;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -10,6 +12,8 @@ pub struct Llm {
     url: String,
     model: String,
     key: Option<String>,
+    /// Learned from the first empty answer: this model thinks until nothing is left to say.
+    no_thinking: Arc<AtomicBool>,
 }
 
 pub struct Said {
@@ -27,7 +31,7 @@ impl Llm {
     }
 
     pub fn new(url: &str, model: &str, key: Option<String>) -> Self {
-        Self { url: url.trim_end_matches('/').into(), model: model.into(), key: key.filter(|k| !k.is_empty()) }
+        Self { url: url.trim_end_matches('/').into(), model: model.into(), key: key.filter(|k| !k.is_empty()), no_thinking: Arc::default() }
     }
 
     pub fn model(&self) -> &str {
@@ -35,13 +39,37 @@ impl Llm {
     }
 
     /// `schema` forces the answer into this JSON shape. Returns before `deadline`.
+    ///
+    /// Models that think first can use up their words before they answer. llama.cpp and vLLM stop
+    /// that with `enable_thinking`. Ollama does not know this word and wants `reasoning_effort`,
+    /// which others may refuse, so it is sent only after an empty answer.
     pub fn chat(&self, messages: Value, schema: Option<Value>, longest: u32, deadline: Instant) -> Result<Said, String> {
+        let quiet = self.no_thinking.load(Ordering::Relaxed);
+        let first = self.once(&messages, &schema, longest, deadline, quiet)?;
+        if !first.text.is_empty() {
+            return Ok(first);
+        }
+        if quiet {
+            return Err("the model said nothing".into());
+        }
+        let again = self.once(&messages, &schema, longest, deadline, true)?;
+        if again.text.is_empty() {
+            return Err("the model said nothing".into());
+        }
+        self.no_thinking.store(true, Ordering::Relaxed);
+        Ok(Said { tokens: first.tokens.saturating_add(again.tokens), ..again })
+    }
+
+    fn once(&self, messages: &Value, schema: &Option<Value>, longest: u32, deadline: Instant, no_thinking: bool) -> Result<Said, String> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(50) {
             return Err("no time left".into());
         }
         let mut body =
             json!({"model": self.model, "messages": messages, "max_tokens": longest, "temperature": 0, "chat_template_kwargs": {"enable_thinking": false}});
+        if no_thinking {
+            body["reasoning_effort"] = json!("none");
+        }
         if let Some(schema) = schema {
             body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "answer", "strict": true, "schema": schema}});
         }
@@ -55,7 +83,14 @@ impl Llm {
             ureq::Error::Transport(t) => format!("the model does not answer: {}", t.kind()),
         })?;
         let v: Value = serde_json::from_str(&reply.into_string().map_err(|e| e.to_string())?).map_err(|_| "the model sent no JSON")?;
-        let text = v["choices"][0]["message"]["content"].as_str().ok_or("the model said nothing")?.trim().to_string();
+        let message = v["choices"][0]["message"].as_object().ok_or("the model said nothing")?;
+        let said = message.get("content").and_then(Value::as_str).unwrap_or_default();
+        // Some servers leave the thoughts in the answer. Thoughts without an end are no answer.
+        let text = match said.trim_start().strip_prefix("<think>") {
+            Some(thoughts) => thoughts.split_once("</think>").map_or("", |(_, answer)| answer),
+            None => said,
+        };
+        let text = text.trim().to_string();
         // A server that does not count must not make the budget endless: four letters are a token.
         let tokens = v["usage"]["total_tokens"].as_u64().unwrap_or((body.to_string().len() + text.len()) as u64 / 4);
         Ok(Said { text, tokens })
@@ -94,6 +129,25 @@ mod tests {
         let said = Llm::new(&url, "m", None).chat(json!([]), Some(json!({"type": "object"})), 10, soon()).unwrap();
         assert_eq!((said.text.as_str(), said.tokens), ("{}", 100));
         assert_eq!(seen.recv().unwrap()["response_format"]["json_schema"]["schema"]["type"], "object");
+    }
+
+    #[test]
+    fn a_model_that_only_thinks_is_asked_again_without_thinking() {
+        let (url, seen) = pretend_model(vec!["".into(), "yes".into(), "again".into()]);
+        let m = Llm::new(&url, "m", None);
+        let said = m.chat(json!([]), None, 10, soon()).unwrap();
+        assert_eq!((said.text.as_str(), said.tokens), ("yes", 200), "both answers count");
+        assert_eq!(m.clone().chat(json!([]), None, 10, soon()).unwrap().text, "again");
+        let asked: Vec<Value> = seen.try_iter().map(|v| v["reasoning_effort"].clone()).collect();
+        assert_eq!(asked, [Value::Null, json!("none"), json!("none")], "it is learned once");
+    }
+
+    #[test]
+    fn thoughts_are_no_answer() {
+        let (url, _seen) = pretend_model(vec!["<think>hm</think> {}".into(), "<think>hm".into(), "".into()]);
+        let m = Llm::new(&url, "m", None);
+        assert_eq!(m.chat(json!([]), None, 10, soon()).unwrap().text, "{}");
+        assert!(m.chat(json!([]), None, 10, soon()).is_err_and(|e| e == "the model said nothing"));
     }
 
     #[test]

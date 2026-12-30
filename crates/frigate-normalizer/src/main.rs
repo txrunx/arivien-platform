@@ -9,6 +9,14 @@ use std::time::Duration;
 const SERVICE: &str = "arivien-normalizer";
 
 fn main() {
+    // For scripts/backup.sh, which runs in this image
+    if let Some(done) = event_store::seal::command() {
+        if let Err(e) = done {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // A wrong business definition must not run: stop, and let the healthcheck show it.
     let semantics = Semantics::load(env("SEMANTICS_DIR", "/semantics")).unwrap_or_else(|e| {
         eprintln!("semantics: {e}");

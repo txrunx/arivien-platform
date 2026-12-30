@@ -30,6 +30,8 @@
 		header_up -Connection
 		header_up -Upgrade
 		header_up X-Arivien-Proxy {file./run/secrets/console_proxy_key}
+		# The door it came through: the browser can write what it likes into the host.
+		header_up X-Arivien-Port {http.request.local.port}
 		copy_headers X-Arivien-User X-Arivien-Role
 	}
 }

@@ -10,6 +10,7 @@ pub mod gates;
 pub mod glossary;
 pub mod llm;
 pub mod schema;
+pub mod seal;
 pub mod semantics;
 pub mod telemetry;
 pub mod web;

@@ -124,7 +124,7 @@ folder the name in `site` of `semantics/zones.yaml`, and add the words that peop
 ## 3. Query transformations
 
 **What it is.** Change the question so that more of the right entries are found. The gain is
-the change of recall@5 when only this part is switched, on our 44 questions.
+the change of recall@5 when only this part is switched, on our 52 questions.
 
 | No. | Part | State | When to enable | Measured gain |
 |---|---|---|---|---|
@@ -161,7 +161,7 @@ nothing yet because the index is small. It costs almost nothing, so it stays on.
 ## 4. Routing
 
 **What it is.** Choose the way that fits the question. This part brings the most: without it
-recall falls from 0.97 to 0.61.
+recall falls from 1.00 to 0.64.
 
 ```mermaid
 flowchart TD
@@ -217,7 +217,7 @@ only searched. So "lorry" finds "truck", and the answer still says what is store
 
 For each day, night and week the indexer counts events by kind and
 zone. A question about a night gets the summary first and then its events. A night belongs to the
-day on which it begins. Without summaries recall falls from 0.97 to 0.93. They are counted by
+day on which it begins. Without summaries recall falls from 1.00 to 0.97. They are counted by
 code, not written by a model.
 
 ### 5.3 Token-level precision
@@ -258,7 +258,7 @@ questions.
 
 A formula compares question and entry once more: how many words are covered, by
 the same word, a synonym or a similar form. **It is not a cross-encoder model.** Gain: precision
-from 0.96 to 0.99. Seam for a model: trait `Embedder`, see the
+from 0.96 to 1.00. Seam for a model: trait `Embedder`, see the
 [ledger](00-coverage.md#xc-3-rag-plane).
 
 ### 6.3 Context budget
@@ -311,7 +311,7 @@ At most `max_loops` tries, the first one included.
 **Production variant:** read the abstained questions once a week. They show missing words and
 documents. **Pitfall:** a question with one strange word is refused although the rest is clear.
 That is on purpose. **Test:** the cases `unanswerable` in `make rag-eval`. Without this part
-recall falls from 0.97 to 0.82. **Code:** `Engine::ask`.
+recall falls from 1.00 to 0.90. **Code:** `Engine::ask`.
 
 ## 8. Long context vs summarization
 
@@ -342,7 +342,7 @@ limited from the first day when one does.
 
 `tests/rag-golden/corpus.jsonl` holds 13 invented events around a fixed date. One of them belongs
 to another site, one is suppressed, and all have a name and a number plate in their raw message.
-`queries.jsonl` holds 44 questions with the expected sources and way.
+`queries.jsonl` holds 52 questions with the expected sources and way.
 
 ### 9.3 Running locally
 
@@ -354,20 +354,20 @@ make rag-eval-report    # also gives the numbers to Prometheus
 ### 9.4 Current numbers
 
 ```text
-44 questions                   recall@5 precision   MRR citations faithful abstention routes
+52 questions                   recall@5 precision   MRR citations faithful abstention routes
 as configured                      1.00      1.00  1.00      1.00     1.00       1.00   1.00
-without routing                    0.61      0.94  0.59      1.00     1.00       0.73   0.41
+without routing                    0.64      0.95  0.63      1.00     1.00       0.75   0.38
 without hybrid                     1.00      1.00  1.00      1.00     1.00       1.00   1.00
 with multi_query                   1.00      1.00  1.00      1.00     1.00       1.00   1.00
 without rag_fusion                 1.00      1.00  1.00      1.00     1.00       1.00   1.00
 without multi_representation       0.97      1.00  0.97      1.00     1.00       0.98   1.00
-without summaries                  0.96      0.97  0.97      1.00     1.00       1.00   0.95
-without rerank                     1.00      0.95  0.98      1.00     1.00       1.00   1.00
-without self_correction            0.88      1.00  0.88      1.00     1.00       0.91   0.95
+without summaries                  0.97      0.97  0.97      1.00     1.00       1.00   0.96
+without rerank                     1.00      0.96  0.99      1.00     1.00       1.00   1.00
+without self_correction            0.90      1.00  0.90      1.00     1.00       0.92   0.96
 ```
 
-All 44 are right. Rules are written in other words than questions, so in a document "may" also counts
-for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 44 questions
+All 52 are right. Rules are written in other words than questions, so in a document "may" also counts
+for "allowed", and "07:00 to 11:00" for "morning" (`says` in `crates/rag/src/lib.rs`). 52 questions
 are few: a site will find others. Older output is in [TEST_RESULTS.md](../TEST_RESULTS.md).
 
 ### 9.4a Cameras, areas and a language model

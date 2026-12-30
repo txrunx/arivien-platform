@@ -10,9 +10,14 @@ $('form').onsubmit=async e=>{
   const say=t=>{$('error').textContent=t;$('error').hidden=!t};
   say('');$('go').disabled=true;$('go').textContent='Signing in';
   try{
-    const r=await fetch('/login/in',{method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify({name:$('name').value,password:$('password').value,stay:$('stay').checked})});
+    const r=await fetch('/login/in',{method:'POST',headers:{'Content-Type':'application/json','X-Arivien-Action':'1'},body:JSON.stringify({name:$('name').value,password:$('password').value,code:$('code').value,stay:$('stay').checked})});
     if(r.ok)return location.replace(target());
-    const typed=$('password').value;say(((await r.json()).error||'Signing in did not work.')+(r.status===401&&typed!==typed.trim()?' There is a space at the start or the end of the password.':''));$('password').select();
+    const said=await r.json();
+    if(said.code){
+      const first=$('second').hidden;$('second').hidden=false;$('code').required=true;
+      if(!first)say(said.error);$('go').disabled=false;$('go').textContent='Sign in';$('code').value='';return $('code').focus();
+    }
+    const typed=$('password').value;say((said.error||'Signing in did not work.')+(r.status===401&&typed!==typed.trim()?' There is a space at the start or the end of the password.':''));$('password').select();
   }catch{say('No connection to Arivien.')}
   $('go').disabled=false;$('go').textContent='Sign in';
 };

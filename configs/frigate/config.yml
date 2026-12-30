@@ -17,7 +17,7 @@ proxy:
 detectors:
   cpu1: { type: cpu, num_threads: 3 }   # replace by a Coral, OpenVINO or GPU on site
 objects:
-  track: [person, car, truck, bus, dog]
+  track: [person, car, bus, dog]       # the model that comes with Frigate calls a truck a car
 record:
   enabled: true
   continuous: { days: 0 }
@@ -31,5 +31,5 @@ cameras:
         - { path: "rtsp://192.0.2.10:554/stream2", roles: [detect, record] }
     detect: { width: 1280, height: 720, fps: 5 }
     zones:
-      loading_dock: { coordinates: "0.05,0.55,0.60,0.55,0.60,1,0.05,1", objects: [car, truck, bus] }
+      loading_dock: { coordinates: "0.05,0.55,0.60,0.55,0.60,1,0.05,1", objects: [car, bus] }
       after_hours: { coordinates: "0.60,0.30,1,0.30,1,1,0.60,1", objects: [person] }

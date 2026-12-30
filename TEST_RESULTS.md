@@ -11,6 +11,39 @@ version 0.5. CI has to show that the Dockerfiles work. Clippy and `cargo audit` 
 **The camera was a public test photo that moves**, sent the way a webcam sends its pictures. No real
 network camera, phone, Telegram, Home Assistant or iPhone was here.
 
+## 30 December 2026
+
+After the test report of this day. On Windows 11 with Ubuntu in WSL2, on new throwaway copies. The images
+were made like those of 27 December: **not with the Dockerfiles**. Clippy and `cargo audit` were not run.
+**No real phone, network camera, Telegram or Home Assistant was here.**
+
+| What | Result |
+|---|---|
+| `cargo test --workspace`, format | 298 passed, 0 failed |
+| `make acceptance`, `make settings-test`, `make backup-test`, `make smoke` | 61, 50, 8 and all passed |
+| `make policy-check`, `make shacl-check`, `make rag-eval` | 18 of 18; 36 cases, 0 wrong; 52 of 52 |
+| `make security` | 89 of 100, every must met |
+| Made-up week of a pharmaceutical plant, sent to the running copy | 193 of 193 events as expected |
+| Questions about that week with twelve ways to name a time | 36 of 36 numbers right |
+| Update of a copy with 210 events and 88 alerts | all still there, the old backup is sealed now |
+| Second step in the browser: QR code, wrong code, right code, spare codes | works. The codes came from a script, **not from a phone** |
+| Hermes with a real model of 4 billion parameters (Qwen 3.5, in Ollama), 14 events, three rounds | see below |
+
+**Hermes.** Each round found something, and each finding is a test now:
+
+| Round | Handled | What was wrong in the summaries |
+|---|---|---|
+| 1 | 14 of 14, 6 went to a person | dates of other events, a text without its end, an inner name |
+| 2 | 14 of 14, 4 went to a person | "three minutes" for 15 minutes |
+| 3 | 14 of 14, 6 went to a person | no wrong fact. One said "harmless, needs no further action", which only a person may say |
+
+In round 3 the check refused 11 of 14 texts of the model, and Arivien wrote the plain facts instead. So a
+model of this size gives safe summaries, not better ones. When the model was away, 12 of 12 events went
+to a person. The 4 events of a closed area or hidden goods went to a person every time.
+
+The first run found two mistakes in the tests themselves, not in Arivien: they worked out the code of the
+phone wrongly. `scripts/totp.sh` does it now, checked with the examples of RFC 6238.
+
 ## 29 December 2026
 
 After the reports of the testers, the Arivien app, the security rubric and the comparison of the
@@ -99,7 +132,8 @@ place of the agent (`PLANNER=hermes`). **A model of the Hermes family was not tr
 
 - The three events took 8 seconds together. One question took 0.6 to 1.9 seconds.
 - The sentence in bold is wrong: the store had 6 earlier events. It also forgot to name its event,
-  which the harness noticed. The rest of a sentence is not checked by anything.
+  which the harness noticed. At that time nothing checked the rest of a sentence. Since 30 December
+  claims, numbers, dates and durations are checked. A wrong adjective would still pass.
 - Before the last change it ran out of steps in one of three events. Now it may look twice at most.
 - When the model was not running, all three events went to a person.
 - **Pictures:** for 7 blurred photos of people it said "not clear enough" or "no people", or it

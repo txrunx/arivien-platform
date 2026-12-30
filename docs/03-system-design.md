@@ -435,7 +435,7 @@ The results of the last run are in [TEST_RESULTS.md](../TEST_RESULTS.md).
 | `otel-collector` | `opentelemetry-collector-contrib:0.167.0` | obs | obs | | Config check only | 256 MB |
 | `prometheus` | `prometheus:v3.17.0` | obs | obs | `prometheus-data` | `promtool check healthy` | 1 GB |
 | `grafana` | `grafana:13.4.1` | obs | obs | `grafana-data` | API health | 768 MB |
-| `caddy` | `caddy:2.11.9` | core | edge, front, obs | `caddy-data` | Admin API | 128 MB |
+| `caddy` | `caddy:2.11.9` | core | edge, front, obs | | Admin API | 128 MB |
 | `mock-camera` | `eclipse-mosquitto:2.0.23` | dev | core | | Process | 128 MB |
 | `home-stub` | `eclipse-mosquitto:2.0.23` | dev | lan | | Process | 128 MB |
 | `phone-stub` | `eclipse-mosquitto:2.0.23` | dev | cloud-egress | | Process | 128 MB |
@@ -611,7 +611,7 @@ picture, when a vision model wrote one.
 | Shapes, compared with pyshacl and owlrl | 300 random cases | `cargo test -p semantic-validator` | 300 right |
 | Policies | 14 tests | `make policy-check` | 14 pass |
 | Harness: budgets, hook, tools | in Rust | `make test` | pass |
-| Questions | 44 questions | `make rag-eval` | recall 0.97, precision 0.99, citations 1.00, abstention 0.98 |
+| Questions | 52 questions | `make rag-eval` | recall 1.00, precision 1.00, citations 1.00, abstention 1.00. We wrote these questions ourselves |
 
 All sets are invented by the developers. They find mistakes after a change, and say nothing about
 accuracy on a real site. Method for questions: [06-rag.md](06-rag.md#9-evaluation).

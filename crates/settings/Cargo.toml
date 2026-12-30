@@ -24,4 +24,9 @@ tiny_http.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+frigate-normalizer.workspace = true
+guardrail-engine.workspace = true
+harness = { path = "../harness" }
+rag = { path = "../rag" }
+rusqlite.workspace = true
 tempfile.workspace = true

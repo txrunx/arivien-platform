@@ -242,3 +242,12 @@ fn rules_are_found_by_the_words_of_the_question() {
         assert!(a.abstained, "{question}: {}", a.answer);
     }
 }
+
+#[test]
+fn a_question_about_alerts_in_general_names_no_single_area() {
+    let b = built();
+    for question in ["What should I do when an alert comes?", "Who may enter after closing?"] {
+        let a = b.ask(question);
+        assert!(!a.abstained && refs(&a).iter().all(|r| !r.starts_with("doc:settings#")), "{question}: {:?}", refs(&a));
+    }
+}

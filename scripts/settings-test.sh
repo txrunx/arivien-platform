@@ -68,6 +68,28 @@ has "a forged header changes nothing" "$forged" "Only an administrator"
 as "$admin" '{"do":"remove","name":"looker"}' /settings/api/users >/dev/null
 has "a removed user is out" "$(as looker:looker-test-1 GET /settings/api/public)" "Sign in first"
 
+# ---- a second step at the sign-in, and who looked ----
+enter() { as - "{\"name\":\"looker\",\"password\":\"looker-test-1\",\"code\":\"$1\"}" /login/in; }
+as "$admin" '{"name":"looker","password":"looker-test-1","role":"guard"}' /settings/api/users >/dev/null
+key=$(as looker:looker-test-1 '{"do":"new","password":"looker-test-1"}' /settings/api/factor | sed -n 's/.*"secret":"\([A-Z2-7]*\)".*/\1/p')
+totp() { sh scripts/totp.sh "$key" "$1"; }
+has "a wrong code does not switch it on" "$(as looker:looker-test-1 '{"do":"on","code":"x"}' /settings/api/factor)" "not right"
+has "the code of the phone switches it on" "$(as looker:looker-test-1 "{\"do\":\"on\",\"code\":\"$(totp 0)\"}" /settings/api/factor)" '"spare"'
+has "then the password alone opens nothing" "$(enter '')" '"code":true'
+has "also not for a program" "$(as looker:looker-test-1 GET /settings/api/public)" "Sign in first"
+code=$(totp 1)
+expect "with the code it does" "$(enter "$code")" '{"ok":true}'
+has "a code counts once" "$(enter "$code")" "not right"
+has "an administrator helps when the phone is gone" "$(as "$admin" '{"do":"factor_off","name":"looker"}' /settings/api/users)" '"users"'
+expect "then the password is enough again" "$(enter '')" '{"ok":true}'
+as looker:looker-test-1 GET "/camera/live/look-$$" >/dev/null
+as looker:looker-test-1 GET "/camera/%6cive/hidden-$$" >/dev/null
+looked=$(as "$admin" GET /settings/api/views)
+has "it is recorded who looked at a camera" "$looked" "\"person\":\"looker\",\"what\":\"live\",\"which\":\"look-$$\""
+has "also with a disguised address" "$looked" "hidden-$$"
+has "a guard does not see this list" "$(as looker:looker-test-1 GET /settings/api/views)" "Only an administrator"
+as "$admin" '{"do":"remove","name":"looker"}' /settings/api/users >/dev/null
+
 # ---- the app ----
 has "a phone can load the app without a login" "$(as - GET /login/app.webmanifest)" '"display": "standalone"'
 expect "and its picture" "$(curl -sk --max-time 10 "$base/login/icon-192.png" | head -c 4 | od -An -tx1 | tr -d ' ')" 89504e47
