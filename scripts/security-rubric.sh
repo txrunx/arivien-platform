@@ -130,7 +130,11 @@ want 1 - "None of them has the database" "$(box '{{range .Mounts}}{{.Name}} {{en
 open 2 "Services inside talk with TLS and passwords to each other"
 
 begin "8 Secrets"
-want 3 must "None is in Git" "$(git ls-files 2>/dev/null | grep -E '^(secrets|certs|backup)/|^\.env$|\.(key|pem)$' | tr '\n' ' ')" ""
+# Git may refuse the folder, when it belongs to somebody else. An empty list is then no proof.
+if [ ! -e .git ]; then seen=''   # a copy without Git
+elif list=$(git ls-files 2>&1) && [ -n "$list" ]; then seen=$(echo "$list" | grep -E '^(secrets|certs|backup)/|^\.env$|\.(key|pem)$' | tr '\n' ' ')
+else seen="not checked, Git says: ${list:-nothing}"; fi
+want 3 must "None is in Git" "$seen" ""
 seen=''
 for f in secrets/*; do
   v=$(head -c 200 "$f" | head -1); [ ${#v} -ge 12 ] || continue
